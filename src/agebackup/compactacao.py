@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import tarfile
 from dataclasses import dataclass, field
@@ -46,9 +47,12 @@ TIPO_FULL = "full"
 TIPO_INCREMENTAL = "incremental"
 
 # Marca entre o prefixo e a data no arquivo incremental. Fica antes da data para
-# que o nome continue ordenável e a retenção (`<base>_*.tar.gz`) alcance os dois
-# tipos.
+# que a retenção (`<base>_*.tar.gz`) alcance os dois tipos.
 MARCA_INCREMENTAL = "inc"
+
+# Data AAAAMMDD-HHMM no fim do nome. A marca "inc" fica antes da data, então a
+# ordem alfabética NÃO é cronológica; usamos esta data para ordenar.
+_DATA_NO_NOME = re.compile(r"(\d{8}-\d{4})\.tar\.gz$")
 
 # Estado da compactação: guarda quando foi o último full, para decidir se a
 # próxima execução é full (primeira da semana) ou incremental.
@@ -251,18 +255,50 @@ def _sem_temporarios(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
     return None if info.name.endswith(SUFIXO_TMP) else info
 
 
-def _aplicar_retencao(destino_dir: Path, base: str, manter: int) -> list[Path]:
+def chave_ordem(caminho: str | Path) -> tuple[datetime, str]:
+    """Chave cronológica pelo nome; usa o mtime local se não houver data.
+
+    Aceita ``str`` porque a listagem remota do FTP traz apenas nomes. Nesse
+    caso, sem data no nome, o arquivo é tratado como antigo.
+    """
+    nome = Path(caminho).name
+    encontrado = _DATA_NO_NOME.search(nome)
+    if encontrado is not None:
+        try:
+            return datetime.strptime(encontrado.group(1), "%Y%m%d-%H%M"), nome
+        except ValueError:
+            pass
+
+    if isinstance(caminho, Path):
+        try:
+            return datetime.fromtimestamp(caminho.stat().st_mtime), nome
+        except OSError, OverflowError, ValueError:
+            pass
+    return datetime.min, nome
+
+
+def _aplicar_retencao(
+    destino_dir: Path,
+    base: str,
+    manter: int,
+    preservar: Path | None = None,
+) -> list[Path]:
     """Apaga os arquivos mais antigos, mantendo os `manter` mais recentes.
 
-    `manter = 0` significa guardar todos: nada é removido. O nome inclui a data
-    (AAAAMMDD-HHMM), então a ordem alfabética já é a ordem cronológica.
+    `manter = 0` significa guardar todos: nada é removido. A ordem é dada pela
+    data ``AAAAMMDD-HHMM`` no nome, não pela ordem alfabética: o incremental tem
+    a marca ``inc`` antes da data e, sem isso, pareceria mais novo que um full.
+
+    `preservar` protege o arquivo recém-criado de ser removido nesta execução.
     """
     if manter <= 0:
         return []
 
-    arquivos = sorted(destino_dir.glob(f"{base}_*.tar.gz"))
+    arquivos = sorted(destino_dir.glob(f"{base}_*.tar.gz"), key=chave_ordem)
+    excesso = max(0, len(arquivos) - manter)
+    candidatos = [arquivo for arquivo in arquivos if arquivo != preservar]
     removidos: list[Path] = []
-    for antigo in arquivos[: max(0, len(arquivos) - manter)]:
+    for antigo in candidatos[:excesso]:
         try:
             antigo.unlink()
             removidos.append(antigo)
@@ -274,7 +310,7 @@ def _aplicar_retencao(destino_dir: Path, base: str, manter: int) -> list[Path]:
 def arquivos_compactados(destino_dir: Path, base: str | None = None) -> list[Path]:
     """Lista os arquivos compactados, do mais recente para o mais antigo."""
     padrao = f"{base}_*.tar.gz" if base else "*.tar.gz"
-    return sorted(destino_dir.glob(padrao), reverse=True)
+    return sorted(destino_dir.glob(padrao), key=chave_ordem, reverse=True)
 
 
 def compactar(
@@ -396,7 +432,9 @@ def compactar(
             },
         )
 
-    resultado.removidos = _aplicar_retencao(destino_dir, base_nome, manter)
+    resultado.removidos = _aplicar_retencao(
+        destino_dir, base_nome, manter, preservar=alvo
+    )
     return resultado
 
 
@@ -559,7 +597,15 @@ def main(argv: list[str] | None = None) -> int:
         print("  Simulacao: nenhum arquivo foi gravado.")
         return 0
 
-    tamanho = resultado.arquivo.stat().st_size / (1024 * 1024)
+    try:
+        tamanho = resultado.arquivo.stat().st_size / (1024 * 1024)
+    except OSError:
+        print(
+            f"\n  ERRO: arquivo compactado nao encontrado apos a gravacao: "
+            f"{resultado.arquivo}",
+            file=sys.stderr,
+        )
+        return 1
     print(f"\n  Arquivo  : {resultado.arquivo}")
     print(f"  Tipo     : {resultado.tipo}")
     print(f"  Tamanho  : {tamanho:.1f} MB")

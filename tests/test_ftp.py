@@ -134,6 +134,18 @@ class TestApagarAntigos:
         assert removidos == ["bkps_RSKO_20260101-0300.tar.gz"]
         assert sorted(servidor.nomes) == sorted(nomes[1:])
 
+    def test_full_novo_nao_e_apagado_por_causa_do_nome(self):
+        nomes = [
+            "bkps_RSKO_inc_20261027-2218.tar.gz",
+            "bkps_RSKO_20261106-1308.tar.gz",
+        ]
+        servidor = self._FtpFalso(nomes)
+
+        removidos = apagar_antigos(servidor, "/2026/11", 1)
+
+        assert removidos == ["bkps_RSKO_inc_20261027-2218.tar.gz"]
+        assert servidor.nomes == ["bkps_RSKO_20261106-1308.tar.gz"]
+
     def test_ignora_arquivos_de_outros_formatos(self):
         servidor = self._FtpFalso(
             ["backup_carapinaimob_20261019_21-15.zbk", "leia-me.txt"]

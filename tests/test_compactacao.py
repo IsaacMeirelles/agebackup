@@ -380,6 +380,28 @@ class TestMain:
         assert compactacao.main() == 1
         assert "backup nao encontrado" in capsys.readouterr().err
 
+    def test_arquivo_sumido_apos_compactar_avisa_sem_traceback(
+        self, monkeypatch, tmp_path, capsys
+    ):
+        origem = _backup(tmp_path)
+        destino_dir = tmp_path / "arquivos"
+        monkeypatch.setattr(
+            compactacao,
+            "carregar_configuracao",
+            lambda: _config(origem, str(destino_dir)),
+        )
+        monkeypatch.setattr("sys.argv", ["agebackup-compactar"])
+        monkeypatch.setattr(
+            compactacao,
+            "compactar",
+            lambda *args, **kwargs: compactacao.ResultadoCompactacao(
+                arquivo=destino_dir / "bkps_sumiu.tar.gz"
+            ),
+        )
+
+        assert compactacao.main() == 1
+        assert "arquivo compactado nao encontrado" in capsys.readouterr().err
+
 
 class TestFullEIncremental:
     """A primeira compactação da semana é full; as demais, incrementais."""
@@ -496,3 +518,53 @@ class TestFullEIncremental:
             _envelhecer(max(destino.glob("bkps_*.tar.gz")), -60)
 
         assert len(list(destino.glob("bkps_*.tar.gz"))) == 7
+
+    def test_retencao_nao_remove_full_novo_por_causa_da_ordem_do_nome(self, tmp_path):
+        origem = self._src(tmp_path)
+        destino = tmp_path / "out"
+        destino.mkdir()
+
+        datas = (
+            "20261022-0053",
+            "20261022-2254",
+            "20261023-2258",
+            "20261024-2250",
+            "20261026-0036",
+            "20261026-2219",
+            "20261027-2218",
+        )
+        for data in datas:
+            (destino / f"bkps_RSKO_inc_{data}.tar.gz").write_bytes(b"x")
+
+        resultado = compactar(
+            origem,
+            destino,
+            prefixo="RSKO",
+            tipo="full",
+            manter=7,
+            agora=_quando(2026, 11, 5, 22, 19),
+        )
+
+        assert resultado.arquivo is not None
+        assert resultado.arquivo.name == "bkps_RSKO_20261105-2219.tar.gz"
+        assert resultado.arquivo.exists()
+        assert not (destino / "bkps_RSKO_inc_20261022-0053.tar.gz").exists()
+        assert len(list(destino.glob("bkps_*.tar.gz"))) == 7
+
+    def test_arquivos_compactados_ordena_pela_data_do_nome(self, tmp_path):
+        destino = tmp_path / "out"
+        destino.mkdir()
+        for nome in (
+            "bkps_RSKO_inc_20261027-2218.tar.gz",
+            "bkps_RSKO_20261105-2219.tar.gz",
+            "bkps_RSKO_inc_20261026-0036.tar.gz",
+        ):
+            (destino / nome).write_bytes(b"x")
+
+        nomes = [arquivo.name for arquivo in compactacao.arquivos_compactados(destino)]
+
+        assert nomes == [
+            "bkps_RSKO_20261105-2219.tar.gz",
+            "bkps_RSKO_inc_20261027-2218.tar.gz",
+            "bkps_RSKO_inc_20261026-0036.tar.gz",
+        ]

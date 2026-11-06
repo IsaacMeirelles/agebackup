@@ -10,6 +10,7 @@ from tkinter import filedialog, messagebox, scrolledtext, ttk
 from agebackup import config as config_mod
 from agebackup import envios as envios_mod
 from agebackup import ftp
+from agebackup.compactacao import arquivos_compactados
 from agebackup.config import ConfigError
 from agebackup.logging_paths import caminho_completo
 
@@ -111,7 +112,7 @@ class UploadTab:
             )
             return
         self._log(f"Compactados em {caminho_completo(pasta)}:")
-        for arq in sorted(pasta.glob("*.tar.gz"), reverse=True)[:20]:
+        for arq in arquivos_compactados(pasta)[:20]:
             self._log(f"  {arq.name} -> {caminho_completo(arq)}")
 
     def enviar(self):

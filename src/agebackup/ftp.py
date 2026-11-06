@@ -428,9 +428,10 @@ def apagar_antigos(
 ) -> list[str]:
     """Apaga os arquivos mais antigos da pasta, mantendo os `manter` recentes.
 
-    O nome começa pela base e traz a data/hora, então a ordem alfabética é a
-    ordem cronológica — dá para escolher sem consultar data de modificação, que
-    o FTP nem sempre informa.
+    A ordem vem da data ``AAAAMMDD-HHMM`` no nome, não da ordem alfabética: o
+    incremental traz a marca ``inc`` antes da data e, sem isso, pareceria mais
+    novo que um full. O FTP nem sempre informa a data de modificação, por isso
+    o nome é a fonte da ordem.
     """
     if manter <= 0:
         return []
@@ -440,7 +441,11 @@ def apagar_antigos(
     except ftplib.all_errors, OSError:
         return []
 
-    arquivos = sorted(nome for nome in listagem if nome.endswith(extensao))
+    from agebackup.compactacao import chave_ordem
+
+    arquivos = sorted(
+        (nome for nome in listagem if nome.endswith(extensao)), key=chave_ordem
+    )
     removidos: list[str] = []
     for antigo in arquivos[: max(0, len(arquivos) - manter)]:
         try:

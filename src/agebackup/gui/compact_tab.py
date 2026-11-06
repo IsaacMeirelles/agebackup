@@ -70,9 +70,7 @@ class CompactTab:
         if not pasta.exists():
             self.lbl_info.config(text=f"Pasta não existe: {caminho_completo(pasta)}")
             return
-        arquivos = sorted(
-            pasta.glob("*.tar.gz"), key=lambda p: p.stat().st_mtime, reverse=True
-        )
+        arquivos = compactacao.arquivos_compactados(pasta)
         for arq in arquivos:
             tipo = "INCREMENTAL" if "_inc_" in arq.name else "FULL"
             try:
