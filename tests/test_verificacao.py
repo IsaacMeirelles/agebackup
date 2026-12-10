@@ -72,6 +72,16 @@ def test_manifesto_corrompido_e_erro(tmp_path):
     assert resultado.problemas is True
 
 
+def test_manifesto_com_json_nao_dicionario_e_erro(tmp_path):
+    manifest_mod.caminho_manifesto(tmp_path).write_text("[1, 2, 3]", encoding="utf-8")
+    (tmp_path / "solto.txt").write_bytes(b"x")
+
+    resultado = verificar(tmp_path)
+
+    assert resultado.manifesto_inutilizavel is True
+    assert resultado.problemas is True
+
+
 def test_temporario_e_so_aviso(tmp_path):
     _preparar(tmp_path, {"doc.txt": _registro()}, {"doc.txt": b"abcd"})
     (tmp_path / "parcial.tmp").write_bytes(b"meio")

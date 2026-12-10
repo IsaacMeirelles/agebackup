@@ -103,14 +103,17 @@ def _data_do_selo(selo: str) -> datetime | None:
 def arquivados(log: Path) -> list[Path]:
     """Lista os logs já fechados, do mais recente para o mais antigo."""
     encontrados: list[tuple[datetime, Path]] = []
-    for arquivo in log.parent.glob(f"{log.name}.*.log.gz"):
-        selo = selo_do_arquivo(arquivo.name, log.name)
-        if selo is None:
-            continue
-        quando = _data_do_selo(selo)
-        if quando is None:
-            continue
-        encontrados.append((quando, arquivo))
+    # Com compressão os fechados terminam em .log.gz; sem compressão ficam
+    # como .log. Os dois formatos precisam entrar na retenção.
+    for padrao in (f"{log.name}.*.log.gz", f"{log.name}.*.log"):
+        for arquivo in log.parent.glob(padrao):
+            selo = selo_do_arquivo(arquivo.name, log.name)
+            if selo is None:
+                continue
+            quando = _data_do_selo(selo)
+            if quando is None:
+                continue
+            encontrados.append((quando, arquivo))
 
     encontrados.sort(key=lambda item: item[0], reverse=True)
     return [arquivo for _, arquivo in encontrados]
@@ -167,11 +170,11 @@ def rotacionar(
         selo_anterior = _selo_do_log(log)
         if selo_anterior is not None:
             fechado = _fechar_execucao(log, selo_anterior)
-            if fechado is not None:
-                if comprimir:
-                    comprimidos.append(_comprimir(fechado))
-                else:
-                    removidos.append(fechado)
+            if fechado is not None and comprimir:
+                comprimidos.append(_comprimir(fechado))
+            # Sem compressão o arquivo foi apenas renomeado: continua no
+            # disco, então não entra em `removidos`. A retenção abaixo é
+            # que decide apagar os mais antigos.
 
         # Logs de execuções anteriores podem ter ficado soltos (execução
         # anterior falhou). Comprime sempre que encontrar, não só na virada.
@@ -219,7 +222,10 @@ def _compactar_antigos(
         try:
             comprimidos.append(_comprimir(candidato))
         except OSError:
-            removidos.append(candidato)
+            # Falha de compressão: não adicionamos a `removidos` e continuamos.
+            # O arquivo permanece no disco, mas a compressão não ocorreu.
+            # A mensagem de "removido" só é exibida se o arquivo for realmente removido.
+            continue
 
 
 def _comprimir(arquivo: Path) -> Path:

@@ -419,8 +419,12 @@ def _configurar_adc(form: AuthForm) -> AuthForm:
 
 def _autenticar() -> None:
     """Executa o login ADC e reporta o resultado."""
-    print("\n  Escopos pedidos (leitura do Drive + cloud-platform):")
+    print(
+        "\n  Escopos pedidos (leitura do Drive + cloud-platform + APIs de reconstrução):"
+    )
     print(f"    {READONLY_SCOPE}")
+    for scope in config_mod.SCOPES_RECONSTRUCAO:
+        print(f"    {scope}")
     print(f"    {config_mod.CLOUD_PLATFORM_SCOPE}")
 
     if config_mod.in_wsl():
@@ -434,7 +438,7 @@ def _autenticar() -> None:
         print('  escolha "Avancado" e depois "Acessar o AgeBackup (nao seguro)".')
 
     try:
-        config_mod.login([READONLY_SCOPE])
+        config_mod.login([READONLY_SCOPE, *config_mod.SCOPES_RECONSTRUCAO])
     except ConfigError as error:
         print(f"\n  ERRO: {error}")
         print("\n  Dica: se o navegador nao abre no seu ambiente, use a opcao 2")
@@ -675,7 +679,19 @@ def _ajuda() -> int:
 
 
 def main() -> int:
-    """Ponto de entrada da tela de configuração."""
+    """Ponto de entrada da tela de configuração.
+
+    Configuração corrompida deve virar mensagem amigável, não traceback.
+    """
+    try:
+        return _main()
+    except ConfigError as error:
+        print(f"\n  ERRO: configuração inválida: {error}", file=sys.stderr)
+        return 1
+
+
+def _main() -> int:
+    """Executa as opções do assistente (sem tratamento de ConfigError)."""
     args = sys.argv[1:]
 
     if "--help" in args or "-h" in args:

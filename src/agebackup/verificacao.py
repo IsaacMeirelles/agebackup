@@ -65,6 +65,8 @@ def _manifesto_inutilizavel(destino: Path) -> bool:
         dados = json.loads(arquivo.read_text(encoding="utf-8"))
     except OSError, json.JSONDecodeError:
         return True
+    if not isinstance(dados, dict):
+        return True
     return dados.get("version") != manifest_mod.MANIFEST_VERSION
 
 

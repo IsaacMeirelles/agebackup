@@ -35,8 +35,13 @@ def _caminho_chave() -> Path:
     return config_paths.get_config_dir() / ".agebackup-ftp.key"
 
 
-def _obter_chave() -> bytes:
-    """Lê (ou cria) a chave usada para cifrar a senha."""
+def _obter_chave(gerar: bool = True) -> bytes | None:
+    """Lê a chave usada para cifrar a senha.
+
+    Com ``gerar=False`` (caminho de leitura) nunca cria uma chave nova: se a
+    chave estiver ausente, devolve None em vez de gerar uma que não decifra os
+    dados já salvos.
+    """
     caminho = _caminho_chave()
     if caminho.exists():
         with contextlib.suppress(OSError):
@@ -44,6 +49,14 @@ def _obter_chave() -> bytes:
             if conteudo:
                 return conteudo
 
+    if not gerar:
+        return None
+
+    return _gerar_chave(caminho)
+
+
+def _gerar_chave(caminho: Path) -> bytes:
+    """Cria e grava uma chave nova, com permissão restrita."""
     if _TEM_CRYPTO:
         chave = Fernet.generate_key()
     else:
@@ -76,7 +89,11 @@ def descriptografar(valor: str) -> str:
     """Devolve a senha em texto. Vazio quando não dá para decifrar."""
     if not valor:
         return ""
-    chave = _obter_chave()
+    chave = _obter_chave(gerar=False)
+    if chave is None:
+        # Sem a chave original não há como recuperar o que foi cifrado. Gerar
+        # uma nova apagaria a possibilidade de recuperar com a chave correta.
+        return ""
     if valor.startswith(PREFIXO_SIMPLES):
         with contextlib.suppress(ValueError):
             return _xor(base64.b64decode(valor[len(PREFIXO_SIMPLES) :]), chave).decode(

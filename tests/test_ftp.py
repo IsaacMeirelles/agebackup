@@ -153,6 +153,34 @@ class TestApagarAntigos:
 
         assert apagar_antigos(servidor, "/2026/01", 1) == []
 
+    def test_preserva_o_arquivo_recem_enviado(self):
+        nomes = [
+            "bkps_20261102-0300.tar.gz",
+            "bkps_20261103-0300.tar.gz",
+            "bkps_20261104-0300.tar.gz",
+        ]
+        servidor = self._FtpFalso(nomes)
+
+        removidos = apagar_antigos(
+            servidor, "/2026/11", 1, preservar="bkps_20261104-0300.tar.gz"
+        )
+
+        assert removidos == nomes[:2]
+        assert servidor.nomes == ["bkps_20261104-0300.tar.gz"]
+
+    def test_retencao_de_logs_nao_apaga_tar_gz(self):
+        nomes = [
+            "app.2026-11-01-0300.log.gz",
+            "app.2026-11-02-0300.log.gz",
+            "bkps_20261102-0300.tar.gz",
+        ]
+        servidor = self._FtpFalso(nomes)
+
+        removidos = apagar_antigos(servidor, "/logs", 1, extensao=(".log.gz", ".log"))
+
+        assert removidos == ["app.2026-11-01-0300.log.gz"]
+        assert "bkps_20261102-0300.tar.gz" in servidor.nomes
+
 
 class TestEnviar:
     def test_arquivo_ausente(self, tmp_path):
@@ -225,6 +253,36 @@ class TestEnviar:
         assert recebido[arquivo.name] == conteudo
         assert resultado.bytes_enviados == len(conteudo)
         assert resultado.tamanho_remoto == len(conteudo)
+
+    def test_oserror_no_envio_e_reportado_sem_estourar(self, tmp_path, monkeypatch):
+        """Regressão: o except tinha a tupla aninhada e virava TypeError."""
+        arquivo = tmp_path / "bkps_20260101-0300.tar.gz"
+        arquivo.write_bytes(b"conteudo")
+
+        class Servidor:
+            def cwd(self, *a, **k):
+                return None
+
+            def mkd(self, *a, **k):
+                return None
+
+            def storbinary(self, *a, **k):
+                raise OSError("a rede caiu")
+
+            def quit(self):
+                return None
+
+            def close(self):
+                return None
+
+        monkeypatch.setattr(ftp, "conectar", lambda *a, **k: Servidor())
+
+        resultado = ftp.enviar(
+            arquivo, CredenciaisFtp(host="x", usuario="u", senha="p")
+        )
+
+        assert resultado.enviado is False
+        assert "falha no envio" in resultado.erro
 
 
 class TestSha256:

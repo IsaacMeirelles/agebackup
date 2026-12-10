@@ -198,6 +198,12 @@ def test_registrar_removidos_escreve_log_e_limpa_manifesto(tmp_path):
     assert "b.pdf" in registros
 
 
+def test_carregar_com_json_nao_dicionario_devolve_vazio(tmp_path):
+    manifest.caminho_manifesto(tmp_path).write_text('["nao", "e", "dicionario"]')
+
+    assert manifest.carregar(tmp_path) == {}
+
+
 def test_registrar_removidos_acumula_execucoes(tmp_path):
     registros: dict = {}
     manifest.registrar_removidos(tmp_path, ["a.pdf"], registros)

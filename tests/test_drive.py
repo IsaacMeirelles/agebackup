@@ -152,10 +152,38 @@ def test_download_remove_parcial_quando_falha(service, tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
+def test_mensagem_de_erro_nao_vaza_url_assinada():
+    class _Resp:
+        status = 403
+
+    class _Erro(Exception):
+        resp: ClassVar = _Resp()
+        error_details: ClassVar = [{"reason": "insufficientFilePermissions"}]
+
+        def __str__(self):
+            return "GET https://drive.google.com/token?key=SEGREDO 403"
+
+    with pytest.raises(DownloadRestrictedError) as info:
+        drive._raise_for_status(_Erro())
+
+    assert "SEGREDO" not in str(info.value)
+    assert "https://" not in str(info.value)
+
+
 def test_download_403_vira_erro_de_permissao(service, tmp_path):
     _FakeDrive.status = 403
 
     with pytest.raises(DownloadRestrictedError):
+        download_blob(
+            service, "FILE_ID", tmp_path / "saida.bin", check_permissions=False
+        )
+
+
+def test_download_403_com_motivo_de_cota_vira_temporario(service, tmp_path):
+    _FakeDrive.status = 403
+    _FakeDrive.motivo = "userRateLimitExceeded"
+
+    with pytest.raises(TransientDriveError):
         download_blob(
             service, "FILE_ID", tmp_path / "saida.bin", check_permissions=False
         )

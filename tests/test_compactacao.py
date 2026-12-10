@@ -183,6 +183,23 @@ class TestCompactar:
         assert "bkps_20200201.tar.gz" not in restantes
         assert len(resultado.removidos) == 2
 
+    def test_retencao_preserva_o_full_base_dos_incrementais(self, tmp_path):
+        """O full de referência não pode ser apagado enquanto seus incrementais ficam."""
+        destino_dir = tmp_path / "arquivos"
+        destino_dir.mkdir()
+        nomes = ["bkps_20261021-2200.tar.gz"] + [
+            f"bkps_inc_202610{dia}-2200.tar.gz" for dia in range(22, 29)
+        ]
+        for nome in nomes:
+            (destino_dir / nome).write_bytes(b"x")
+
+        removidos = compactacao._aplicar_retencao(destino_dir, "bkps", 7)
+
+        restantes = {p.name for p in destino_dir.glob("bkps_*.tar.gz")}
+        assert "bkps_20261021-2200.tar.gz" in restantes
+        assert len(restantes) == 7
+        assert all("inc" in nome for nome in (p.name for p in removidos))
+
     def test_retencao_considera_o_prefixo(self, tmp_path):
         origem = _backup(tmp_path)
         destino_dir = tmp_path / "arquivos"
@@ -414,6 +431,16 @@ class TestFullEIncremental:
 
     def test_sem_estado_decide_full(self, tmp_path):
         tipo, base = compactacao.decidir_tipo(tmp_path / "out", _quando(2026, 10, 21))
+
+        assert tipo == compactacao.TIPO_FULL
+        assert base is None
+
+    def test_estado_nao_dicionario_decide_full(self, tmp_path):
+        destino = tmp_path / "out"
+        destino.mkdir()
+        compactacao.caminho_estado(destino).write_text("[1, 2, 3]", encoding="utf-8")
+
+        tipo, base = compactacao.decidir_tipo(destino, _quando(2026, 10, 21))
 
         assert tipo == compactacao.TIPO_FULL
         assert base is None

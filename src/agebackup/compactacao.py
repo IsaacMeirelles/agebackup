@@ -142,7 +142,7 @@ def _ler_estado(destino_dir: Path) -> dict:
         dados = json.loads(arquivo.read_text(encoding="utf-8"))
     except OSError, json.JSONDecodeError:
         return {}
-    if dados.get("version") != ESTADO_VERSION:
+    if not isinstance(dados, dict) or dados.get("version") != ESTADO_VERSION:
         return {}
     return dados
 
@@ -296,7 +296,16 @@ def _aplicar_retencao(
 
     arquivos = sorted(destino_dir.glob(f"{base}_*.tar.gz"), key=chave_ordem)
     excesso = max(0, len(arquivos) - manter)
-    candidatos = [arquivo for arquivo in arquivos if arquivo != preservar]
+
+    # O full mais recente é a base dos incrementais que ficarão. Removê-lo
+    # deixaria esses incrementais irrestauráveis, então ele também é protegido.
+    marca = re.compile(rf"_{MARCA_INCREMENTAL}_\d{{8}}-\d{{4}}\.tar\.gz$")
+    fulls = [arquivo for arquivo in arquivos if marca.search(arquivo.name) is None]
+    protegidos = {preservar} if preservar is not None else set()
+    if fulls:
+        protegidos.add(fulls[-1])
+
+    candidatos = [arquivo for arquivo in arquivos if arquivo not in protegidos]
     removidos: list[Path] = []
     for antigo in candidatos[:excesso]:
         try:

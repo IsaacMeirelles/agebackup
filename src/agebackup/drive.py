@@ -31,6 +31,17 @@ LRO_ESPERA = 2.0
 # Erros que valem a pena repetir: a API do Drive é sensível a throttling.
 TRANSIENT_STATUSES = frozenset({429, 500, 502, 503, 504})
 
+# A API também usa 403 para cotas estouradas, não só 429. Mantemos a lista
+# aqui (em vez de importar de `falhas`) para não criar import circular.
+MOTIVOS_COTA = frozenset(
+    {
+        "rateLimitExceeded",
+        "userRateLimitExceeded",
+        "dailyLimitExceeded",
+        "sharingRateLimitExceeded",
+    }
+)
+
 # Erros de rede que podem acontecer no meio de um download e valem nova
 # tentativa: conexão reiniciada/rompida/recusada, timeout e corpo incompleto.
 # Um OSError genérico (disco cheio, permissão) fica de fora — repetir não ajuda.
@@ -123,16 +134,22 @@ def _raise_for_status(error: HttpError) -> None:
             raise ExportTooLargeError(
                 "Documento do Workspace excede o limite de 10 MB do files.export"
             ) from error
-        # Na API do Drive, 403 na prática significa permissão ou download
-        # bloqueado. Rate limit é 429, então não há risco de confusão.
-        detalhe = f": {codes}" if codes else ""
+        # A API também devolve 403 com motivos de cota. O retry precisa ver
+        # TransientDriveError, senão a falha é classificada como "bloqueado".
+        if codes & MOTIVOS_COTA:
+            raise TransientDriveError(
+                f"Falha temporária ({status}): {sorted(codes)}"
+            ) from error
+        # 403 sem motivo de cota é permissão/download bloqueado. Não interpolar
+        # o HttpError: a mensagem dele pode conter a URL assinada do download.
+        detalhe = f": {sorted(codes)}" if codes else ""
         raise DownloadRestrictedError(f"Sem permissão de leitura{detalhe}") from error
     if status == 404:
-        raise FileNotFoundInDriveError(f"Arquivo não encontrado: {error}") from error
+        raise FileNotFoundInDriveError("Arquivo não encontrado no Drive") from error
     if status in TRANSIENT_STATUSES:
-        raise TransientDriveError(f"Falha temporária ({status}): {error}") from error
+        raise TransientDriveError(f"Falha temporária ({status})") from error
 
-    raise DriveError(f"Erro da API do Drive ({status}): {error}") from error
+    raise DriveError(f"Erro da API do Drive ({status})") from error
 
 
 def can_download(service: Resource, file_id: str) -> bool:
@@ -193,7 +210,9 @@ def _download(request: object, destination: Path) -> Path:
         # para o chamador repetir (licao09.mp3 caiu com "Connection reset by
         # peer", licao10.mp3 com "Broken pipe").
         partial.unlink(missing_ok=True)
-        raise TransientDriveError(f"Falha de rede no download: {error}") from error
+        raise TransientDriveError(
+            f"Falha de rede no download ({type(error).__name__})"
+        ) from error
     except OSError:
         partial.unlink(missing_ok=True)
         raise

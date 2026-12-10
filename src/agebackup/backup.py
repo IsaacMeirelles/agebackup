@@ -23,11 +23,13 @@ from agebackup.drive import (
     DriveError,
     ExportTooLargeError,
     TransientDriveError,
+    _raise_for_status,
     _unique_path,
     download_blob,
     download_document_async,
     export_document,
     file_name,
+    get_service,
 )
 from agebackup.falhas import Falha
 from agebackup.logging_paths import caminho_completo
@@ -329,9 +331,11 @@ def _eh_pasta(mime_type: str) -> bool:
 def _destino_existente(arquivo: Path, entrada: FileEntry) -> Path | None:
     """Devolve o caminho se o arquivo local já corresponder ao do Drive.
 
-    Compara a data de modificação do Drive com a do arquivo local. Se a data do
-    Drive não vier preenchida, não confia no arquivo local e devolve None,
-    obrigando o download.
+    Compara a data de modificação do Drive com a do arquivo local e, quando o
+    Drive informa um tamanho (arquivos binários), também o tamanho. Native
+    documents do Workspace não têm tamanho útil no Drive (`size: 0`), então
+    nesses casos continua valendo só a data. Se a data do Drive não vier
+    preenchida, não confia no arquivo local e devolve None, obrigando o download.
     """
     if not arquivo.is_file():
         return None
@@ -341,7 +345,10 @@ def _destino_existente(arquivo: Path, entrada: FileEntry) -> Path | None:
     modificacao = datetime.fromisoformat(entrada.modified_time)
     epoch = int(modificacao.timestamp())
     # Tolerância de 2s evita refazer o arquivo por arredondamento de timestamp.
-    if abs(int(arquivo.stat().st_mtime) - epoch) <= 2:
+    # `cp -p` copia o mtime: sem o tamanho, um conteúdo diferente passaria.
+    if abs(int(arquivo.stat().st_mtime) - epoch) <= 2 and (
+        entrada.size <= 0 or arquivo.stat().st_size == entrada.size
+    ):
         return arquivo
     return None
 
@@ -469,7 +476,12 @@ def _destino_reconstruido(
 
 
 def _exportar_texto(
-    service, mime_type: str, file_id: str, destino: Path, formato: str | None
+    service,
+    mime_type: str,
+    file_id: str,
+    destino: Path,
+    formato: str | None,
+    shared_drive: bool = False,
 ) -> Path | None:
     """Salva um Google Docs grande como ``.md`` (plano B pela Drive API).
 
@@ -485,7 +497,9 @@ def _exportar_texto(
         base.name + reconstruir_mod.SUFIXO_RECONSTRUIDO + EXTENSAO_TEXTO
     )
     try:
-        return export_document(service, file_id, alvo, FORMATO_TEXTO)
+        return export_document(
+            service, file_id, alvo, FORMATO_TEXTO, shared_drive=shared_drive
+        )
     except (DriveError, OSError) as error:
         print(
             f"\n    texto (Markdown) indisponível ({describe_error(error)})",
@@ -495,7 +509,11 @@ def _exportar_texto(
 
 
 def _reconstruir_se_possivel(
-    service, entrada: FileEntry, destino: Path, formato: str | None
+    service,
+    entrada: FileEntry,
+    destino: Path,
+    formato: str | None,
+    shared_drive: bool = False,
 ) -> Path | None:
     """Tenta salvar o original editável ao lado do PDF. Nunca interrompe.
 
@@ -512,7 +530,12 @@ def _reconstruir_se_possivel(
         caminho = reconstruir_mod.reconstruir(entrada.mime_type, entrada.file_id, alvo)
     except Exception as error:  # noqa: BLE001 - o PDF já garante o essencial
         caminho = _exportar_texto(
-            service, entrada.mime_type, entrada.file_id, destino, formato
+            service,
+            entrada.mime_type,
+            entrada.file_id,
+            destino,
+            formato,
+            shared_drive=shared_drive,
         )
         if caminho is not None:
             print(f"\r    texto salvo {caminho.name}  ", file=sys.stderr)
@@ -528,7 +551,9 @@ def _reconstruir_se_possivel(
     return caminho
 
 
-def _baixar_uma_vez(service, entrada: FileEntry, destino: Path) -> Path:
+def _baixar_uma_vez(
+    service, entrada: FileEntry, destino: Path, shared_drive: bool = False
+) -> Path:
     """Baixa (ou exporta) o arquivo uma vez, sem repetir por falha temporária.
 
     Documentos do Workspace vão no formato principal. Quando esse formato
@@ -542,16 +567,22 @@ def _baixar_uma_vez(service, entrada: FileEntry, destino: Path) -> Path:
 
     alvo = _destino_export(destino, formato)
     if entrada.mime_type in LRO_SOMENTE:
-        return download_document_async(service, entrada.file_id, alvo, formato)
+        return download_document_async(
+            service, entrada.file_id, alvo, formato, shared_drive=shared_drive
+        )
 
     try:
-        return export_document(service, entrada.file_id, alvo, formato)
+        return export_document(
+            service, entrada.file_id, alvo, formato, shared_drive=shared_drive
+        )
     except ExportTooLargeError:
-        return _baixar_nativo_grande(service, entrada, destino, formato)
+        return _baixar_nativo_grande(
+            service, entrada, destino, formato, shared_drive=shared_drive
+        )
 
 
 def _baixar_nativo_grande(
-    service, entrada: FileEntry, destino: Path, formato: str
+    service, entrada: FileEntry, destino: Path, formato: str, shared_drive: bool = False
 ) -> Path:
     """Resolve um nativo que estourou o limite de 10 MB do ``files.export``.
 
@@ -570,7 +601,11 @@ def _baixar_nativo_grande(
     # 1) O melhor resultado: o próprio original editável, sem o limite de 10 MB.
     try:
         gravado = download_document_async(
-            service, entrada.file_id, _destino_export(destino, formato), formato
+            service,
+            entrada.file_id,
+            _destino_export(destino, formato),
+            formato,
+            shared_drive=shared_drive,
         )
     except TransientDriveError:
         # Deixa o retry decidir: pode ser só throttling, e o original vale a pena.
@@ -589,21 +624,31 @@ def _baixar_nativo_grande(
     alvo = _destino_export(base, FORMATO_FALLBACK)
     print(f"    export grande demais, repetindo em {alvo.name}", file=sys.stderr)
     try:
-        gravado = export_document(service, entrada.file_id, alvo, FORMATO_FALLBACK)
+        gravado = export_document(
+            service, entrada.file_id, alvo, FORMATO_FALLBACK, shared_drive=shared_drive
+        )
     except ExportTooLargeError:
         # Nem o PDF coube. Antes de desistir, tenta o editável (API nativa, ou o
         # .md de um Doc), que não passam pelo limite do export.
         print("    PDF também grande demais; tentando o editável", file=sys.stderr)
-        editavel = _reconstruir_se_possivel(service, entrada, destino, formato)
+        editavel = _reconstruir_se_possivel(
+            service, entrada, destino, formato, shared_drive=shared_drive
+        )
         if editavel is None:
             raise
         return editavel
-    _reconstruir_se_possivel(service, entrada, destino, formato)
+    _reconstruir_se_possivel(
+        service, entrada, destino, formato, shared_drive=shared_drive
+    )
     return gravado
 
 
 def _baixar_com_retry(
-    service, entrada: FileEntry, destino: Path, max_retries: int = MAX_RETRIES_DEFAULT
+    service,
+    entrada: FileEntry,
+    destino: Path,
+    max_retries: int = MAX_RETRIES_DEFAULT,
+    shared_drive: bool = False,
 ) -> Path:
     """Baixa um arquivo, repetindo em falhas temporárias.
 
@@ -614,7 +659,9 @@ def _baixar_com_retry(
     tentativa = 0
     while True:
         try:
-            gravado = _baixar_uma_vez(service, entrada, destino)
+            gravado = _baixar_uma_vez(
+                service, entrada, destino, shared_drive=shared_drive
+            )
             _ajustar_mtime(gravado, entrada.modified_time)
             return gravado
         except TransientDriveError:
@@ -719,12 +766,20 @@ def classificar_remocao(service, drive_id: str) -> str:
 
 
 def _mime_do_drive(service, drive_id: str) -> str:
-    """Consulta o mimeType de um arquivo no Drive pelo ID."""
-    meta = (
-        service.files()
-        .get(fileId=drive_id, fields="id,mimeType", supportsAllDrives=True)
-        .execute()
-    )
+    """Consulta o mimeType de um arquivo no Drive pelo ID.
+
+    Um arquivo pode ter sumido entre a listagem e a consulta: nesse caso o
+    HttpError é traduzido para uma exceção de domínio, para que a recuperação
+    siga para o próximo candidato em vez de abortar.
+    """
+    try:
+        meta = (
+            service.files()
+            .get(fileId=drive_id, fields="id,mimeType", supportsAllDrives=True)
+            .execute()
+        )
+    except HttpError as error:
+        _raise_for_status(error)
     return meta.get("mimeType", "")
 
 
@@ -784,6 +839,7 @@ def reconstruir_pendentes(
     """
     pasta_logs = config.logs.pasta(destino_raiz)
     candidatos = _candidatos_a_reconstruir(destino_raiz, pasta_logs)
+    compartilhados = config.backup.include_shared_drives
 
     reconstruidos = 0
     falhas = 0
@@ -803,7 +859,9 @@ def reconstruir_pendentes(
             if alvo.exists():
                 continue
             try:
-                caminho = download_document_async(service, drive_id, alvo, formato)
+                caminho = download_document_async(
+                    service, drive_id, alvo, formato, shared_drive=compartilhados
+                )
             except (DriveError, OSError) as error:
                 print(
                     f"  {nome}: original direto indisponível "
@@ -824,7 +882,14 @@ def reconstruir_pendentes(
             caminho = reconstruir_mod.reconstruir(mime, drive_id, alvo)
         except Exception as error:  # noqa: BLE001 - a API nativa pode estar off
             # Um Doc ainda pode virar .md pelo export do Drive.
-            caminho = _exportar_texto(service, mime, drive_id, pdf, FORMATO_FALLBACK)
+            caminho = _exportar_texto(
+                service,
+                mime,
+                drive_id,
+                pdf,
+                FORMATO_FALLBACK,
+                shared_drive=compartilhados,
+            )
             if caminho is None:
                 falhas += 1
                 print(f"  {nome}: falhou ({describe_error(error)})")
@@ -869,6 +934,22 @@ def _mover_arquivo(
         os.replace(irmã, destino_irma)
 
     return str(alvo.relative_to(destino_raiz))
+
+
+def executar_configurado(
+    config: Config, *, dry_run: bool = False, verbose: bool = False
+) -> Stats:
+    """Executa o backup a partir de uma configuração já carregada.
+
+    Ponto de entrada de alto nível para a interface gráfica: monta o cliente
+    do Drive, garante o destino e devolve as estatísticas (a CLI usa o mesmo
+    fluxo, mas imprime o resumo no stdout).
+    """
+    destino = Path(config.backup.destination).expanduser()
+    if not dry_run:
+        destino.mkdir(parents=True, exist_ok=True)
+    service = get_service()
+    return executar_backup(service, config, destino, dry_run=dry_run, verbose=verbose)
 
 
 def executar_backup(
@@ -989,7 +1070,11 @@ def executar_backup(
             try:
                 destino = _unique_path(destino)
                 gravado = _baixar_com_retry(
-                    service, entrada, destino, config.retry.attempts
+                    service,
+                    entrada,
+                    destino,
+                    config.retry.attempts,
+                    shared_drive=incluir_compartilhados,
                 )
                 caminho_novo = str(gravado.relative_to(destino_raiz))
                 manifest_mod.registrar(
@@ -1084,9 +1169,7 @@ def executar_backup(
             else:
                 rotulo = "removido    "
             print(f"  {rotulo}{caminho}")
-        if log is None:
-            stats.erros.append(("<log>", "não foi possível gravar o log de remoções"))
-        else:
+        if log is not None:
             print(f"  registrado em {log}")
 
     if stats.falhas_registro and not dry_run:

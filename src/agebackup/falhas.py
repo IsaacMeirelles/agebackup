@@ -64,6 +64,15 @@ MOTIVOS_COTA = frozenset(
     }
 )
 
+# Motivos de permissão insuficiente na conta autenticada.
+MOTIVOS_PERMISSAO = frozenset(
+    {
+        "forbidden",
+        "insufficientFilePermissions",
+        "insufficientPermissions",
+    }
+)
+
 CATEGORIAS = frozenset(
     {
         CAT_BLOQUEADO,
@@ -188,6 +197,14 @@ def _categorizar_http(error: Exception, status: int) -> tuple[str, str]:
     if codigos & MOTIVOS_COTA:
         return (CAT_COTA, f"cota da API excedida; motivo: {resumo}")
 
+    if codigos & MOTIVOS_PERMISSAO or status in (401, 403):
+        return (
+            CAT_PERMISSAO,
+            f"permissão insuficiente na conta autenticada (HTTP {status}"
+            + (f"; {resumo}" if resumo else "")
+            + ")",
+        )
+
     return (CAT_API, f"HTTP {status} ({resumo})" if resumo else f"HTTP {status}")
 
 
@@ -249,7 +266,7 @@ def ler(pasta_logs: Path, ultimas: int = 0) -> list[dict[str, str]]:
 
     linhas: list[dict[str, str]] = []
     try:
-        for bruta in log.read_text(encoding="utf-8").splitlines():
+        for bruta in log.read_text(encoding="utf-8", errors="replace").splitlines():
             if not bruta.strip() or bruta.startswith("#"):
                 continue
             partes = bruta.split("\t")

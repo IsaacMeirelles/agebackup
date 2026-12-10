@@ -316,13 +316,13 @@ def enviar(
         resultado.bytes_enviados = enviados
         resultado.enviado = True
         resultado.tamanho_remoto = tamanho_remoto(ftp, origem.name)
-    except (ftplib.all_errors, OSError) as error:
+    except ftplib.all_errors as error:
         resultado.erro = f"falha no envio: {error}"
     finally:
         if ftp is not None:
             try:
                 ftp.quit()
-            except ftplib.all_errors, OSError:
+            except ftplib.all_errors:
                 try:
                     ftp.close()
                 except OSError:
@@ -335,7 +335,7 @@ def tamanho_remoto(ftp: ftplib.FTP, nome: str) -> int | None:
     """Tamanho do arquivo no servidor, ou None se ele não informar."""
     try:
         return ftp.size(nome)
-    except ftplib.all_errors, OSError:
+    except ftplib.all_errors:
         return None
 
 
@@ -376,13 +376,13 @@ def conferir(
         if resultado.tamanho_remoto is None:
             resultado.erro = f"arquivo ausente no servidor: {origem.name}"
             return resultado
-    except (ftplib.all_errors, OSError) as error:
+    except ftplib.all_errors as error:
         resultado.erro = f"falha na conferencia: {error}"
     finally:
         if ftp is not None:
             try:
                 ftp.quit()
-            except ftplib.all_errors, OSError:
+            except ftplib.all_errors:
                 try:
                     ftp.close()
                 except OSError:
@@ -424,7 +424,12 @@ def sha256_remoto(ftp: ftplib.FTP, nome: str, destino: Path, progresso=None) -> 
 
 
 def apagar_antigos(
-    ftp: ftplib.FTP, pasta: str, manter: int, *, extensao: str = ".tar.gz"
+    ftp: ftplib.FTP,
+    pasta: str,
+    manter: int,
+    *,
+    extensao: str | tuple[str, ...] = ".tar.gz",
+    preservar: str | set[str] | None = None,
 ) -> list[str]:
     """Apaga os arquivos mais antigos da pasta, mantendo os `manter` recentes.
 
@@ -432,26 +437,35 @@ def apagar_antigos(
     incremental traz a marca ``inc`` antes da data e, sem isso, pareceria mais
     novo que um full. O FTP nem sempre informa a data de modificação, por isso
     o nome é a fonte da ordem.
+
+    `preservar` protege o arquivo recém-enviado de ser removido nesta execução.
+    `extensao` aceita uma ou várias extensões (ex.: ``(".log.gz", ".log")``).
     """
     if manter <= 0:
         return []
 
     try:
         listagem = ftp.nlst()
-    except ftplib.all_errors, OSError:
+    except ftplib.all_errors:
         return []
 
     from agebackup.compactacao import chave_ordem
 
-    arquivos = sorted(
-        (nome for nome in listagem if nome.endswith(extensao)), key=chave_ordem
+    extensoes = (extensao,) if isinstance(extensao, str) else extensao
+    protegidos = {preservar} if isinstance(preservar, str) else set(preservar or ())
+    todos = sorted(
+        (nome for nome in listagem if any(nome.endswith(ext) for ext in extensoes)),
+        key=chave_ordem,
     )
+    # O arquivo recém-enviado conta na cota de `manter`, mas nunca é apagado.
+    excesso = max(0, len(todos) - manter)
+    candidatos = [nome for nome in todos if nome not in protegidos]
     removidos: list[str] = []
-    for antigo in arquivos[: max(0, len(arquivos) - manter)]:
+    for antigo in candidatos[:excesso]:
         try:
             ftp.delete(antigo)
             removidos.append(antigo)
-        except ftplib.all_errors, OSError:
+        except ftplib.all_errors:
             continue
     return removidos
 
@@ -506,14 +520,14 @@ def enviar_com_conferencia(
                 ftp = conectar(credenciais)
                 garantir_pasta(ftp, pasta)
                 remoto_hash = sha256_remoto(ftp, origem.name, destino)
-            except (ftplib.all_errors, OSError) as error:
+            except ftplib.all_errors as error:
                 resultado.erro = f"falha na verificacao sha256: {error}"
                 return resultado
             finally:
                 if ftp is not None:
                     try:
                         ftp.quit()
-                    except ftplib.all_errors, OSError:
+                    except ftplib.all_errors:
                         try:
                             ftp.close()
                         except OSError:
@@ -535,14 +549,16 @@ def enviar_com_conferencia(
         try:
             ftp = conectar(credenciais)
             garantir_pasta(ftp, pasta)
-            resultado.removidos = apagar_antigos(ftp, pasta, manter)
-        except ftplib.all_errors, OSError:
+            resultado.removidos = apagar_antigos(
+                ftp, pasta, manter, preservar=origem.name
+            )
+        except ftplib.all_errors:
             pass
         finally:
             if ftp is not None:
                 try:
                     ftp.quit()
-                except ftplib.all_errors, OSError:
+                except ftplib.all_errors:
                     try:
                         ftp.close()
                     except OSError:
@@ -619,14 +635,25 @@ def enviar_logs(
         try:
             ftp = conectar(credenciais)
             garantir_pasta(ftp, pasta)
-            apagar_antigos(ftp, pasta, manter)
-        except ftplib.all_errors, OSError:
+            preservar = {
+                resultado.arquivo.name
+                for resultado in resultados
+                if resultado.enviado and resultado.arquivo is not None
+            }
+            apagar_antigos(
+                ftp,
+                pasta,
+                manter,
+                extensao=(".log.gz", ".log"),
+                preservar=preservar,
+            )
+        except ftplib.all_errors:
             pass
         finally:
             if ftp is not None:
                 try:
                     ftp.quit()
-                except ftplib.all_errors, OSError:
+                except ftplib.all_errors:
                     try:
                         ftp.close()
                     except OSError:
@@ -675,7 +702,7 @@ def _titulo_ajuda() -> int:
         "  Uso: agebackup-enviar [opcoes]\n\n"
         "    (sem opcoes)          Envia o .tar.gz mais recente do destino\n"
         "    --arquivo P           Envia o arquivo P em vez do mais recente\n"
-        "    --credenciais P       Arquivo com host/usuario/senha (padrao: ftp.ini)\n"
+        "    --credenciais P       Arquivo com host/usuario/senha (padrao: secao ftp do agebackup.json)\n"
         "    --manter N            Mantem apenas os N mais recentes no servidor\n"
         "    --sem-verificacao     Nao confere o tamanho no servidor\n"
         "    --verificar-sha256    Baixa de volta e compara o sha256 (lento)\n"
@@ -777,7 +804,12 @@ def main(argv: list[str] | None = None) -> int:
     caminho_credenciais = _caminho_credenciais(config, extra_credenciais)
 
     try:
-        credenciais = ler_credenciais(caminho_credenciais)
+        # `--credenciais` explícito vence; sem ele, a seção `ftp` da config
+        # (senha cifrada) tem prioridade sobre o .ini, como na interface.
+        if extra_credenciais:
+            credenciais = ler_credenciais(caminho_credenciais)
+        else:
+            credenciais = obter_credenciais(config, caminho_ini=caminho_credenciais)
     except ValueError as error:
         print(f"  {error}", file=sys.stderr)
         print(
@@ -858,7 +890,7 @@ def main(argv: list[str] | None = None) -> int:
                 ftp = conectar(credenciais)
                 garantir_pasta(ftp, pasta_destino)
                 remoto_hash = sha256_remoto(ftp, arquivo.name, destino)
-            except (ftplib.all_errors, OSError) as error:
+            except ftplib.all_errors as error:
                 print(
                     f"\n  ERRO: falha na verificacao sha256: {error}", file=sys.stderr
                 )
@@ -867,7 +899,7 @@ def main(argv: list[str] | None = None) -> int:
                 if ftp is not None:
                     try:
                         ftp.quit()
-                    except ftplib.all_errors, OSError:
+                    except ftplib.all_errors:
                         try:
                             ftp.close()
                         except OSError:

@@ -73,15 +73,19 @@ def migrar_se_necessario() -> Path:
     legado = get_legacy_config_path()
     if legado.exists():
         ensure_config_dir()
-        # Copia o legado para junto à app
-        shutil.copy2(legado, atual)
-        # Cria backup do legado para segurança
-        backup_legado = legado.with_suffix(".json.bak")
+        # Cópia atômica: temporário com permissão restrita, depois troca.
+        tmp = atual.with_name(f"{atual.name}.tmp")
         try:
-            if not backup_legado.exists():
-                shutil.copy2(legado, backup_legado)
+            shutil.copy2(legado, tmp)
+            tmp.chmod(0o600)
+            tmp.replace(atual)
         except OSError:
-            pass
+            # Fallback: cópia direta e permissão restrita, sem interromper.
+            try:
+                shutil.copy2(legado, atual)
+                atual.chmod(0o600)
+            except OSError:
+                pass
         return atual
 
     return atual

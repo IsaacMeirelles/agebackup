@@ -439,7 +439,7 @@ def test_backup_move_grande_em_pdf_mantendo_reserva(service, config, tmp_path):
             "D1",
             "planilha",
             mimeType="application/vnd.google-apps.spreadsheet",
-            size=str(15 * 1024 * 1024),
+            size=str(len(CONTEUDO)),
         )
     ]
     _FakeDrive.exportar_grande = {EXPORTABLE["application/vnd.google-apps.spreadsheet"]}
@@ -453,7 +453,7 @@ def test_backup_move_grande_em_pdf_mantendo_reserva(service, config, tmp_path):
             "D1",
             "planilha-renomeada",
             mimeType="application/vnd.google-apps.spreadsheet",
-            size=str(15 * 1024 * 1024),
+            size=str(len(CONTEUDO)),
         )
     ]
     stats = executar_backup(service, config, destino)
@@ -680,6 +680,26 @@ def test_destino_existente_detecta_inalterado(tmp_path):
     assert _destino_existente(arquivo, entrada) == arquivo
 
 
+def test_destino_existente_com_tamanho_diferente_baixa_de_novo(tmp_path):
+    arquivo = tmp_path / "doc.txt"
+    arquivo.write_bytes(b"x")
+    os.utime(arquivo, (1_700_000_000, 1_700_000_000))
+    # Mesmo mtime, conteúdo maior no Drive: não pode confiar na cópia local.
+    entrada = FileEntry("F", "doc.txt", "text/plain", 99, _quando())
+
+    assert _destino_existente(arquivo, entrada) is None
+
+
+def test_destino_existente_sem_tamanho_do_drive_confia_no_mtime(tmp_path):
+    # Nativos do Workspace não têm tamanho útil no Drive (size = 0).
+    arquivo = tmp_path / "doc.pdf"
+    arquivo.write_bytes(b"x")
+    os.utime(arquivo, (1_700_000_000, 1_700_000_000))
+    entrada = FileEntry("F", "doc.pdf", "application/pdf", 0, _quando())
+
+    assert _destino_existente(arquivo, entrada) == arquivo
+
+
 def test_destino_existente_ausente(tmp_path):
     entrada = FileEntry("F", "novo.txt", "text/plain", 1, _quando())
 
@@ -868,7 +888,7 @@ def test_video_do_vids_e_baixado_por_lro(service, config, tmp_path, monkeypatch)
     ]
     destino = tmp_path / "backup"
 
-    def lro_falso(servico, file_id, alvo, mime_type):
+    def lro_falso(servico, file_id, alvo, mime_type, *, shared_drive=False):
         assert file_id == "V1"
         assert mime_type == "video/mp4"
         assert alvo.name == "meu-video.mp4"
@@ -909,7 +929,7 @@ def test_documento_acima_do_limite_cai_para_pdf(service, config, tmp_path):
             "D1",
             "planilha-grande",
             mimeType="application/vnd.google-apps.spreadsheet",
-            size=str(15 * 1024 * 1024),
+            size=str(len(CONTEUDO)),
         )
     ]
     _FakeDrive.exportar_grande = {EXPORTABLE["application/vnd.google-apps.spreadsheet"]}
@@ -933,7 +953,7 @@ def test_documento_grande_reconstroi_original_editavel(
             "P1",
             "apresentacao-grande",
             mimeType="application/vnd.google-apps.presentation",
-            size=str(15 * 1024 * 1024),
+            size=str(len(CONTEUDO)),
         )
     ]
     _FakeDrive.exportar_grande = {
@@ -967,7 +987,7 @@ def test_reconstrucao_indisponivel_mantem_pdf(service, config, tmp_path):
             "D1",
             "documento-grande",
             mimeType="application/vnd.google-apps.document",
-            size=str(15 * 1024 * 1024),
+            size=str(len(CONTEUDO)),
         )
     ]
     _FakeDrive.exportar_grande = {EXPORTABLE["application/vnd.google-apps.document"]}
@@ -995,7 +1015,7 @@ def test_nativo_grande_baixa_o_original_direto(service, config, tmp_path, monkey
             "P1",
             "proposta",
             mimeType="application/vnd.google-apps.presentation",
-            size=str(12 * 1024 * 1024),
+            size=str(len(CONTEUDO)),
         )
     ]
     _FakeDrive.exportar_grande = {
@@ -1003,7 +1023,7 @@ def test_nativo_grande_baixa_o_original_direto(service, config, tmp_path, monkey
     }
     destino = tmp_path / "backup"
 
-    def lro_falso(servico, file_id, alvo, mime_type):
+    def lro_falso(servico, file_id, alvo, mime_type, *, shared_drive=False):
         assert file_id == "P1"
         assert mime_type == EXPORTABLE["application/vnd.google-apps.presentation"]
         alvo.write_bytes(b"pptx original")
@@ -1029,7 +1049,7 @@ def test_download_direto_transitorio_nao_vira_pdf(
             "P1",
             "proposta",
             mimeType="application/vnd.google-apps.presentation",
-            size=str(12 * 1024 * 1024),
+            size=str(len(CONTEUDO)),
         )
     ]
     _FakeDrive.exportar_grande = {
@@ -1038,7 +1058,7 @@ def test_download_direto_transitorio_nao_vira_pdf(
     destino = tmp_path / "backup"
     tentativas = {"n": 0}
 
-    def lro_transitorio(servico, file_id, alvo, mime_type):
+    def lro_transitorio(servico, file_id, alvo, mime_type, *, shared_drive=False):
         tentativas["n"] += 1
         raise TransientDriveError("429")
 
@@ -1052,6 +1072,55 @@ def test_download_direto_transitorio_nao_vira_pdf(
     assert not list(destino.glob("*.pdf"))
 
 
+def test_shared_drive_e_propagado_ao_exportar(service, config, tmp_path, monkeypatch):
+    _FakeDrive.arquivos = [
+        _arquivo("D1", "doc", mimeType="application/vnd.google-apps.document")
+    ]
+    config.backup.include_shared_drives = True
+    destino = tmp_path / "backup"
+    vistos: list[bool] = []
+
+    def exporta(servico, file_id, alvo, mime_type, *, shared_drive=False):
+        vistos.append(shared_drive)
+        alvo.write_bytes(b"docx")
+        return alvo
+
+    monkeypatch.setattr("agebackup.backup.export_document", exporta)
+
+    stats = executar_backup(service, config, destino)
+
+    assert stats.falhas == 0
+    assert vistos == [True]
+
+
+def test_shared_drive_e_propagado_ao_download_lro(
+    service, config, tmp_path, monkeypatch
+):
+    _FakeDrive.arquivos = [
+        _arquivo(
+            "V1",
+            "video",
+            mimeType="application/vnd.google-apps.video",
+            size="18",
+        )
+    ]
+    config.backup.include_shared_drives = True
+    destino = tmp_path / "backup"
+    vistos: list[bool] = []
+
+    def lro(servico, file_id, alvo, mime_type, *, shared_drive=False):
+        vistos.append(shared_drive)
+        alvo.write_bytes(b"mp4")
+        return alvo
+
+    monkeypatch.setattr("agebackup.backup.download_document_async", lro)
+
+    stats = executar_backup(service, config, destino)
+
+    assert stats.falhas == 0
+    assert vistos == [True]
+
+
 def test_overflow_e_idempotente_na_segunda_execucao(service, config, tmp_path):
     """O PDF é rastreado no manifesto: a 2ª execução não rebaixa nem reconstrói."""
     _FakeDrive.arquivos = [
@@ -1059,7 +1128,7 @@ def test_overflow_e_idempotente_na_segunda_execucao(service, config, tmp_path):
             "D1",
             "planilha-grande",
             mimeType="application/vnd.google-apps.spreadsheet",
-            size=str(15 * 1024 * 1024),
+            size=str(len(CONTEUDO)),
         )
     ]
     _FakeDrive.exportar_grande = {EXPORTABLE["application/vnd.google-apps.spreadsheet"]}
@@ -1082,7 +1151,7 @@ def test_documento_grande_demais_ate_para_pdf_e_registrado(service, config, tmp_
             "D1",
             "planilha-gigante",
             mimeType="application/vnd.google-apps.spreadsheet",
-            size=str(15 * 1024 * 1024),
+            size=str(len(CONTEUDO)),
         )
     ]
     _FakeDrive.exportar_grande = {
@@ -1108,7 +1177,7 @@ def test_pdf_grande_demais_usa_o_editavel(service, config, tmp_path, monkeypatch
             "P1",
             "apresentacao-gigante",
             mimeType="application/vnd.google-apps.presentation",
-            size=str(30 * 1024 * 1024),
+            size=str(len(CONTEUDO)),
         )
     ]
     _FakeDrive.exportar_grande = {
@@ -1139,7 +1208,7 @@ def test_documento_texto_grande_e_baixado_inteiro(service, config, tmp_path):
             "M1",
             "anotacoes.md",
             mimeType="text/markdown",
-            size=str(20 * 1024 * 1024),
+            size=str(len(CONTEUDO)),
         )
     ]
     destino = tmp_path / "backup"
@@ -1166,7 +1235,7 @@ def test_baixar_com_retry_repete_erro_de_rede(monkeypatch, tmp_path):
     destino = tmp_path / "licao09.mp3"
     tentativas = {"n": 0}
 
-    def uma_vez(service, entrada, destino):
+    def uma_vez(service, entrada, destino, *, shared_drive=False):
         tentativas["n"] += 1
         if tentativas["n"] < 3:
             raise TransientDriveError("Falha de rede no download")
@@ -1195,7 +1264,7 @@ def test_baixar_com_retry_desiste_apos_o_limite(monkeypatch, tmp_path):
     )
     tentativas = {"n": 0}
 
-    def sempre_falha(service, entrada, destino):
+    def sempre_falha(service, entrada, destino, *, shared_drive=False):
         tentativas["n"] += 1
         raise TransientDriveError("Falha de rede no download")
 
@@ -1245,7 +1314,7 @@ def test_documento_no_limite_e_exportado(service, config, tmp_path):
             "D1",
             "planilha",
             mimeType="application/vnd.google-apps.spreadsheet",
-            size=str(9 * 1024 * 1024),
+            size=str(len(CONTEUDO)),
         )
     ]
     destino = tmp_path / "backup"
@@ -1263,7 +1332,7 @@ def test_vids_lro_transitorio_e_repetido(service, config, tmp_path, monkeypatch)
     ]
     tentativas = {"n": 0}
 
-    def lro_transitorio(servico, file_id, alvo, mime_type):
+    def lro_transitorio(servico, file_id, alvo, mime_type, *, shared_drive=False):
         tentativas["n"] += 1
         if tentativas["n"] == 1:
             raise TransientDriveError("429")
@@ -1285,7 +1354,7 @@ def test_lro_e_reportado_no_resumo(service, config, tmp_path, monkeypatch):
         _arquivo("V1", "meu-video", mimeType="application/vnd.google-apps.video")
     ]
 
-    def lro_falso(servico, file_id, alvo, mime_type):
+    def lro_falso(servico, file_id, alvo, mime_type, *, shared_drive=False):
         alvo.write_bytes(b"mp4")
         return alvo
 
@@ -1485,7 +1554,7 @@ def test_reconstruir_pendentes_baixa_o_original_direto(
         [Falha(nome="proposta", categoria=falhas_mod.CAT_GRANDE, drive_id="P1")],
     )
 
-    def lro_falso(servico, file_id, alvo, mime_type):
+    def lro_falso(servico, file_id, alvo, mime_type, *, shared_drive=False):
         alvo.write_bytes(b"pptx original")
         return alvo
 

@@ -299,8 +299,33 @@ def test_sem_compressao_move_mas_nao_comprime(tmp_path):
     resultado = rotacao.rotacionar(log, comprimir=False)
 
     assert resultado.comprimidos == []
+    assert resultado.removidos == []  # o arquivo foi movido, não removido
     assert (tmp_path / f"{LOG}.{SELO_ANTERIOR}.log").exists()
     assert not list(tmp_path.glob("*.gz"))
+
+
+def test_arquivados_inclui_logs_sem_compressao(tmp_path):
+    log = _caminho(tmp_path)
+    antigo = tmp_path / f"{LOG}.2026-10-20-0300.log"
+    antigo.write_text("antigo\n", encoding="utf-8")
+    recente = tmp_path / f"{LOG}.2026-10-21-0300.log"
+    recente.write_text("recente\n", encoding="utf-8")
+
+    assert rotacao.arquivados(log) == [recente, antigo]
+
+
+def test_retencao_apaga_logs_sem_compressao(tmp_path):
+    log = _caminho(tmp_path)
+    for selo in ("2026-10-20-0300", "2026-10-21-0300", "2026-10-22-0300"):
+        (tmp_path / f"{LOG}.{selo}.log").write_text("x\n", encoding="utf-8")
+
+    resultado = rotacao.rotacionar(log, manter=1, comprimir=False)
+
+    assert resultado.removidos == [
+        tmp_path / f"{LOG}.2026-10-21-0300.log",
+        tmp_path / f"{LOG}.2026-10-20-0300.log",
+    ]
+    assert not (tmp_path / f"{LOG}.2026-10-20-0300.log").exists()
 
 
 def test_selo_ordena_por_data():

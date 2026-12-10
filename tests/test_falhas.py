@@ -182,6 +182,24 @@ def test_categorizar_http():
     assert "500" in detalhe
 
 
+def test_categorizar_http_com_permissao():
+    class Resp:
+        status = 403
+
+    erro = type(
+        "E",
+        (Exception,),
+        {
+            "resp": Resp(),
+            "error_details": [{"reason": "insufficientFilePermissions"}],
+        },
+    )("sem acesso")
+
+    categoria, detalhe = categorizar(erro)
+    assert categoria == falhas_mod.CAT_PERMISSAO
+    assert "403" in detalhe
+
+
 def test_categorizar_desconhecido():
     assert categorizar(RuntimeError("??"))[0] == falhas_mod.CAT_DESCONHECIDO
 
@@ -212,6 +230,16 @@ def test_ler_ignora_comentarios(tmp_path):
     linhas = ler(tmp_path)
 
     assert len(linhas) == 1
+
+
+def test_ler_com_bytes_invalidos(tmp_path):
+    log = falhas_mod.caminho_log(tmp_path)
+    log.write_bytes(b"2026-10-12T09:00:00Z\ta.pdf\tbloqueado\t1\tF1\tmotivo\xff\t\t\n")
+
+    linhas = ler(tmp_path)
+
+    assert len(linhas) == 1
+    assert linhas[0]["nome"] == "a.pdf"
 
 
 def test_ler_ultimas_n(tmp_path):

@@ -59,7 +59,7 @@ def carregar(destino: Path) -> dict[str, Registro]:
     except OSError, json.JSONDecodeError:
         return {}
 
-    if dados.get("version") != MANIFEST_VERSION:
+    if not isinstance(dados, dict) or dados.get("version") != MANIFEST_VERSION:
         return {}
 
     registros: dict[str, Registro] = {}
