@@ -8,6 +8,7 @@ from tkinter import messagebox, ttk
 
 from agebackup import compactacao
 from agebackup import config as config_mod
+from agebackup.config import ConfigError
 from agebackup.logging_paths import caminho_completo
 
 from .utils import ThreadedRunner, formatar_tamanho
@@ -24,18 +25,16 @@ class CompactTab:
     def _criar(self):
         topo = ttk.Frame(self.frame)
         topo.pack(fill=tk.X)
-        ttk.Button(
-            topo, text="Seguir política (auto)", command=self.compactar_auto
-        ).pack(side=tk.LEFT)
-        ttk.Button(topo, text="Forçar FULL", command=self.forcar_full).pack(
-            side=tk.LEFT, padx=2
-        )
-        ttk.Button(topo, text="Forçar INCREMENTAL", command=self.forcar_inc).pack(
-            side=tk.LEFT, padx=2
-        )
-        ttk.Button(topo, text="Aplicar retenção", command=self.aplicar_retencao).pack(
-            side=tk.LEFT, padx=2
-        )
+        self.botoes_acao = []
+        for texto, comando in (
+            ("Seguir política (auto)", self.compactar_auto),
+            ("Forçar FULL", self.forcar_full),
+            ("Forçar INCREMENTAL", self.forcar_inc),
+            ("Aplicar retenção", self.aplicar_retencao),
+        ):
+            botao = ttk.Button(topo, text=texto, command=comando)
+            botao.pack(side=tk.LEFT, padx=2)
+            self.botoes_acao.append(botao)
         ttk.Button(topo, text="Atualizar lista", command=self.atualizar_lista).pack(
             side=tk.LEFT, padx=2
         )
@@ -61,7 +60,12 @@ class CompactTab:
     def atualizar_lista(self):
         for item in self.tree.get_children():
             self.tree.delete(item)
-        cfg = config_mod.load()
+        try:
+            cfg = config_mod.load()
+        except ConfigError as e:
+            messagebox.showerror("Erro ao carregar configuração", str(e))
+            self.lbl_info.config(text="Sem configuração")
+            return
         if not cfg:
             self.lbl_info.config(text="Sem configuração")
             return
@@ -85,18 +89,34 @@ class CompactTab:
         )
 
     def _rodar(self, args):
+        # Evita duas execuções no mesmo minuto: o arquivo temporário e o nome
+        # final usam a data AAAAMMDD-HHMM e uma segunda rodada sobrescreveria
+        # a primeira.
+        for botao in self.botoes_acao:
+            botao.configure(state=tk.DISABLED)
         runner = ThreadedRunner(self.frame.winfo_toplevel())
 
         def _exec():
             return compactacao.main(args)
 
+        def _finalizar():
+            for botao in self.botoes_acao:
+                botao.configure(state=tk.NORMAL)
+
         def _ok(r):
+            _finalizar()
             self.atualizar_lista()
             if self.status_callback:
                 self.status_callback("Compactação concluída")
-            messagebox.showinfo("Compactação", "Compactação finalizada.")
+            if r != 0:
+                messagebox.showerror(
+                    "Compactação", "A compactação falhou; veja o terminal."
+                )
+            else:
+                messagebox.showinfo("Compactação", "Compactação finalizada.")
 
         def _err(e):
+            _finalizar()
             messagebox.showerror("Erro na compactação", str(e))
 
         runner.run(_exec, on_done=_ok, on_error=_err)
@@ -111,7 +131,11 @@ class CompactTab:
         self._rodar(["--incremental"])
 
     def aplicar_retencao(self):
-        cfg = config_mod.load()
+        try:
+            cfg = config_mod.load()
+        except ConfigError as e:
+            messagebox.showerror("Erro ao carregar configuração", str(e))
+            return
         if not cfg:
             return
         destino_backup = Path(cfg.backup.destination).expanduser()

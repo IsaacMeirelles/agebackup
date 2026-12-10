@@ -160,17 +160,9 @@ class RestoreTab:
             self.lbl_info.config(text="Arquivo não encontrado.")
             return
 
-        # Índice em cache: a segunda abertura é instantânea.
-        em_cache = _ler_cache(self.arquivo_tar)
-        if em_cache is not None:
-            self._carregando = False
-            self._aplicar_membros(em_cache)
-            self.lbl_info.config(
-                text=f"{len(em_cache)} item(ns) no arquivo (índice em cache). "
-                "Use o filtro para localizar."
-            )
-            return
-
+        # Índice em cache: a segunda abertura é instantânea. Tanto a leitura
+        # quanto a gravação do cache acontecem na thread de trabalho, para um
+        # índice grande não travar a interface.
         self._carregando = True
         self._cancelar = False
         self.btn_selecionar.configure(state=tk.DISABLED)
@@ -187,6 +179,9 @@ class RestoreTab:
         progresso = Progresso(root, lambda n: self._mostrar_progresso(n))
 
         def _exec():
+            em_cache = _ler_cache(arquivo)
+            if em_cache is not None:
+                return em_cache, True
             nomes: list[str] = []
             try:
                 with tarfile.open(arquivo, "r:gz") as tar:
@@ -196,11 +191,13 @@ class RestoreTab:
                         nomes.append(membro.name)
                         if len(nomes) % PASSO_PROGRESSO == 0:
                             progresso.atualizar(len(nomes))
+                _gravar_cache(arquivo, nomes)
             finally:
                 progresso.parar()
-            return nomes
+            return nomes, False
 
-        def _ok(nomes):
+        def _ok(resultado):
+            nomes, em_cache = resultado
             if geracao != self._geracao:
                 return
             self._carregando = False
@@ -209,10 +206,11 @@ class RestoreTab:
             if self._cancelar:
                 self.lbl_info.config(text="Leitura cancelada.")
                 return
-            _gravar_cache(arquivo, nomes)
             self._aplicar_membros(nomes)
+            sufixo = " (índice em cache)" if em_cache else ""
             self.lbl_info.config(
-                text=f"{len(nomes)} item(ns) no arquivo. Use o filtro para localizar."
+                text=f"{len(nomes)} item(ns) no arquivo{sufixo}. "
+                "Use o filtro para localizar."
             )
             if self.status_callback:
                 self.status_callback(f"{len(nomes)} item(ns) no arquivo")

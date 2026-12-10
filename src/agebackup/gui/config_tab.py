@@ -12,10 +12,24 @@ from agebackup import config_paths, crypto_ftp, ftp, ftp_import
 from agebackup.config import (
     AUTH_ADC,
     AUTH_SERVICE_ACCOUNT,
+    FULL_MAXIMO,
+    FULL_MINIMO,
+    LOGS_MAXIMO,
+    MANTER_MAXIMO,
+    MANTER_MINIMO,
     Config,
     ConfigError,
     FtpConfig,
 )
+
+
+def _inteiro(valor: object, minimo: int, maximo: int, padrao: int) -> int:
+    """Converte e limita um valor digitado antes de gravar na configuração."""
+    try:
+        numero = int(str(valor).strip())
+    except TypeError, ValueError:
+        return padrao
+    return max(minimo, min(maximo, numero))
 
 
 class ConfigTab:
@@ -495,7 +509,7 @@ class ConfigTab:
         try:
             config_paths.migrar_se_necessario()
             cfg = config_mod.load()
-        except ConfigError as e:
+        except (ConfigError, OSError) as e:
             messagebox.showerror("Erro ao carregar configuração", str(e))
             cfg = Config()
         if cfg is None:
@@ -591,20 +605,22 @@ class ConfigTab:
             cfg.backup.include_shared_drives = bool(self.vars["include_shared"].get())
             cfg.compactacao.destino = self.vars["compact_dest"].get().strip()
             cfg.compactacao.prefixo = self.vars["compact_prefix"].get().strip()
-            try:
-                cfg.compactacao.manter = int(self.vars["compact_manter"].get())
-            except ValueError:
-                cfg.compactacao.manter = 0
-            try:
-                cfg.compactacao.full_a_cada = int(self.vars["full_a_cada"].get())
-            except ValueError:
-                cfg.compactacao.full_a_cada = 7
+            cfg.compactacao.manter = _inteiro(
+                self.vars["compact_manter"].get(),
+                MANTER_MINIMO,
+                MANTER_MAXIMO,
+                0,
+            )
+            cfg.compactacao.full_a_cada = _inteiro(
+                self.vars["full_a_cada"].get(), FULL_MINIMO, FULL_MAXIMO, 7
+            )
             cfg.logs.enabled = bool(self.vars["logs_enabled"].get())
-            cfg.logs.directory = self.vars["logs_dir"].get().strip()
-            try:
-                cfg.logs.keep_logs = int(self.vars["logs_manter"].get())
-            except ValueError:
-                cfg.logs.keep_logs = 7
+            cfg.logs.directory = config_mod.ajustar_pasta_logs(
+                self.vars["logs_dir"].get()
+            )
+            cfg.logs.keep_logs = _inteiro(
+                self.vars["logs_manter"].get(), 0, LOGS_MAXIMO, 7
+            )
             cfg.logs.compress = bool(self.vars["logs_compress"].get())
             cfg.envio.credenciais = self.vars["ftp_ini"].get().strip()
             try:

@@ -7,6 +7,7 @@ from tkinter import messagebox, scrolledtext, ttk
 
 from agebackup import backup
 from agebackup import config as config_mod
+from agebackup.config import ConfigError
 from agebackup.logging_paths import caminho_completo
 
 from .utils import ThreadedRunner
@@ -61,7 +62,11 @@ class BackupTab:
         self.log.configure(state=tk.DISABLED)
 
     def iniciar(self):
-        cfg = config_mod.load()
+        try:
+            cfg = config_mod.load()
+        except ConfigError as e:
+            messagebox.showerror("Erro ao carregar configuração", str(e))
+            return
         if cfg is None:
             messagebox.showerror(
                 "Configuração não encontrada",
@@ -82,11 +87,20 @@ class BackupTab:
         self.runner = runner
 
         def _exec():
-            return backup.main([])
+            return backup.executar_configurado(cfg)
 
         def _ok(r):
             self.btn_iniciar.configure(state=tk.NORMAL)
-            self._log("Backup finalizado.")
+            self.contadores.config(
+                text=(
+                    f"Baixados: {r.baixados} | Inalterados: {r.ignorados} | "
+                    f"Movidos: {r.renomeados} | Falhas: {r.falhas}"
+                )
+            )
+            self._log(
+                f"Backup finalizado: {r.baixados} baixados, "
+                f"{r.ignorados} inalterados, {r.falhas} falhas."
+            )
             if self.status_callback:
                 self.status_callback("Backup concluído")
 
