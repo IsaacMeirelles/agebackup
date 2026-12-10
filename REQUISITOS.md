@@ -88,11 +88,18 @@ Você não precisa rodar o comando na mão: o próprio `agebackup-setup` dispara
 ```sh
 gcloud auth application-default login \
   --scopes https://www.googleapis.com/auth/drive.readonly,\
+https://www.googleapis.com/auth/presentations.readonly,\
+https://www.googleapis.com/auth/documents.readonly,\
+https://www.googleapis.com/auth/spreadsheets.readonly,\
 https://www.googleapis.com/auth/cloud-platform
 ```
 
 O escopo `cloud-platform` é acrescentado automaticamente porque versões
 recentes do gcloud **recusam** emitir credenciais só com o escopo do Drive.
+Os escopos `presentations.readonly`, `documents.readonly` e
+`spreadsheets.readonly` são necessários para a **reconstrução** de Slides,
+Docs e Sheets (ver [reconstrução](#reconstrução-de-nativos)); sem eles a
+reconstrução falha com `insufficient_scope` mesmo com as APIs habilitadas.
 
 O navegador abre e você autoriza. Escolha sua conta e permita o acesso.
 
@@ -367,6 +374,9 @@ uv run agebackup-setup --status
 
 `agebackup.json`, junto ao aplicativo, com permissão `600` (só você pode ler).
 As credenciais cifradas usam a chave `.agebackup-ftp.key`, no mesmo diretório.
+Sem essa chave, os valores cifrados **não podem ser lidos**: o AgeBackup trata
+as credenciais como vazias em vez de gerar uma chave nova (uma chave nova não
+decifraria o que já estava gravado). Guarde os dois arquivos juntos.
 
 ---
 
@@ -572,9 +582,11 @@ partir dela — gravando um arquivo extra com o sufixo `.reconstruido`
 | Planilha | `.xlsx` | `.pdf` | `.reconstruido.xlsx` | Sheets API |
 | Desenho | `.pdf` | `.pdf` | — (o PDF já é o formato) | — |
 
-Um **Google Docs** grande tem um plano B que dispensa a Docs API: o Drive exporta
-o documento como `text/markdown`, então ele sempre sai também como `.md` (texto
-editável e pequeno). Planilhas gigantes são lidas em blocos de 5000 linhas
+Um **Google Docs** grande tem um plano B que dispensa a Docs API: o Drive pode
+exportar o documento como `text/markdown` (`.md`), mas isso é tentado **só quando
+a reconstrução nativa falha** (ou quando o PDF também estoura o limite). Não é
+um segundo arquivo garantido em toda reconstrução de Docs. Planilhas gigantes são
+lidas em blocos de 5000 linhas
 (`'Aba'!A1:Z5000`, `'Aba'!A5001:Z10000`, ...) para não estourar o tamanho da
 resposta nem a memória.
 
@@ -642,7 +654,9 @@ Se os drives compartilhados da sua organização entram no backup.
 | `false` (padrão) | Só o seu Drive pessoal | Caso comum |
 | `true` | Também os drives de equipe | Você depende de arquivos da equipe |
 
-Ao marcar `true`, o AgeBackup usa `corpora=allDrives`. Pode encontrar:
+Ao marcar `true`, o AgeBackup usa `corpora=allDrives` na listagem e
+`supportsAllDrives` também no download/exportação, para que os arquivos dos
+drives de equipe sejam baixados normalmente. Pode encontrar:
 
 - drives em que você não tem acesso — o log vai marcar como `bloqueado`;
 - erros de permissão na listagem.
@@ -658,10 +672,10 @@ Controla os arquivos de registro. Detalhes na [seção 7](#7-os-logs).
 | Valor | Efeito |
 | --- | --- |
 | `true` (padrão) | Logs são rotacionados, comprimidos e expurgados |
-| `false` | Nada é comprimido nem apagado. Os logs crescem para sempre |
+| `false` | Logs são rotacionados **sem compressão** (`.log`); a retenção `keep_logs` ainda apaga os mais antigos |
 
-Use `false` apenas para depurar. Em uso normal, deixe ligado — os logs
-crescem rápido se algo der errado todo dia.
+Use `false` apenas para depurar ou quando outro processo lê os `.log` diretamente.
+Em uso normal, deixe ligado — o gzip reduz os logs em 80% ou mais.
 
 #### `keep_logs` — **tem mais de uma opção**
 
@@ -751,6 +765,10 @@ Quantos arquivos compactados ficam guardados.
 
 Valores fora do intervalo são ajustados ao máximo (60). O nome
 (`<pasta>_AAAAMMDD-HHMM.tar.gz`) já ordena cronologicamente.
+
+A retenção **nunca apaga o full mais recente enquanto houver incrementais
+guardados**: ele é a base necessária para restaurá-los (extraia o full e depois
+os incrementais, em ordem). O arquivo recém-criado também é sempre preservado.
 
 #### `prefixo`
 
@@ -843,8 +861,11 @@ uv run agebackup-backup
   128 arquivos, 0 baixados, 128 inalterados
 ```
 
-O agebackup compara a data de modificação do Drive com a do arquivo local. Só
-rebaixa o que mudou.
+O agebackup compara a data de modificação do Drive com a do arquivo local e,
+para arquivos binários (com tamanho informado pelo Drive), também o tamanho. Só
+rebaixa o que mudou — um arquivo copiado com `cp -p` (mesmo `mtime`, conteúdo
+diferente) é detectado e baixado de novo. Documentos nativos do Workspace não
+têm tamanho útil no Drive, então nesses casos vale a data de modificação.
 
 ### Opções
 
@@ -978,9 +999,9 @@ Categorias:
 | `operacao_longa` | Tipo que só o `files.download` (LRO) entrega (ex.: Google Vids) e cujo download falhou | Repita; se persistir, baixe pela web |
 | `grande_demais` | Passou de 10 MB e nem PDF nem editável couberam | Baixe o original pela web |
 | `bloqueado` | O dono restringiu o download | Nada a fazer |
-| `permissao` | Sem permissão de leitura | Verifique a conta |
+| `permissao` | A conta autenticada não tem acesso (HTTP 401/403) | Verifique se a pasta foi compartilhada com a conta do backup |
 | `inexistente` | Sumiu do Drive durante o backup | Normal |
-| `cota_excedida` | Limite de requisições da API | Espere ou peça mais cota |
+| `cota_excedida` | Limite de requisições da API (HTTP 403 com motivo de *rate limit* ou 429) | Espere ou peça mais cota; a retentativa automática pode resolver |
 | `temporaria` | Erro 429/500/503 ou queda de rede | Repita; já tentou 3x sozinho |
 | `erro_local` | Disco cheio, permissão de pasta | Verifique o destino |
 | `erro_api` | Outro erro da API | Veja o detalhe no log |
@@ -989,6 +1010,10 @@ Categorias:
 O log grava: data/hora, nome, categoria, tentativas, ID no Drive, detalhe,
 caminho local completo e data de modificação no Drive. As duas últimas colunas
 foram acrescentadas no fim; logs antigos de seis colunas continuam legíveis.
+
+O **detalhe** mostra o status HTTP e o motivo devolvido pela API, mas nunca a URL
+da requisição — ela pode conter links assinados (tokens temporários) que não
+devem parar no log.
 
 Consultar:
 
@@ -1125,8 +1150,10 @@ FTP (`/ano/mês/logs/`) para conferência remota.
 ## 8b. Enviar para o FTP
 
 O `agebackup-enviar` sobe o `.tar.gz` mais recente para a pasta do ano e do mês
-(`/2026/10/`), confere o tamanho no servidor e mantém os 7 mais recentes. Em
-seguida, envia os **logs** para a subpasta `logs/` do mesmo mês.
+(`/2026/10/`), confere o tamanho no servidor e mantém os 7 mais recentes. O
+arquivo recém-enviado é sempre preservado pela retenção. Em seguida, envia os
+**logs** para a subpasta `logs/` do mesmo mês; a retenção dos logs considera
+apenas `.log.gz` e `.log`, nunca apagando `.tar.gz` que estejam nessa pasta.
 
 ```sh
 uv run agebackup-enviar                       # envia o mais recente e os logs
@@ -1411,7 +1438,11 @@ O dono do arquivo restringiu o download
 
 ### Erro de cota (`cota_excedida`)
 
-Você atingiu o limite de requisições da API. Espere algumas horas ou peça
+Você atingiu o limite de requisições da API. A API costuma devolver **HTTP 403**
+com um motivo de *rate limit* (`rateLimitExceeded`, `userRateLimitExceeded`,
+`dailyLimitExceeded` ou `sharingRateLimitExceeded`), além do clássico 429. Esses
+casos contam como falha **temporária** e entram na retentativa automática; se
+persistirem, espere algumas horas ou peça
 [aumento de cota](https://developers.google.com/workspace/drive/api/guides/limits).
 
 ### `erro_local: disco cheio`

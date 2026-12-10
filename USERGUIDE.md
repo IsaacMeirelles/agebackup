@@ -94,7 +94,9 @@ botão **Abrir Ajuda (F1)**.
 
 A configuração fica em **`agebackup.json` na mesma pasta do executável** (em
 desenvolvimento, na raiz do projeto). Na primeira execução, o AgeBackup migra
-automaticamente o antigo `~/.config/agebackup/config.json`, se ele existir.
+automaticamente o antigo `~/.config/agebackup/config.json`, se ele existir: a
+cópia é feita de forma atômica (arquivo temporário renomeado ao final) e o
+resultado recebe permissão `600`.
 
 > As credenciais ficam **criptografadas** nesse arquivo: a senha do FTP
 > (`ftp.senha_criptografada`), o JSON da Service Account
@@ -155,8 +157,15 @@ antes na mão:
 
 ```sh
 gcloud auth application-default login \
-  --scopes https://www.googleapis.com/auth/drive.readonly,https://www.googleapis.com/auth/cloud-platform
+  --scopes https://www.googleapis.com/auth/drive.readonly,\
+https://www.googleapis.com/auth/presentations.readonly,\
+https://www.googleapis.com/auth/documents.readonly,\
+https://www.googleapis.com/auth/spreadsheets.readonly,\
+https://www.googleapis.com/auth/cloud-platform
 ```
+
+O `agebackup-setup` pede todos esses escopos automaticamente. Os três escopos
+de APIs nativas são necessários para reconstruir Slides, Docs e Sheets.
 
 Se aparecer aviso de app não verificado, escolha **Avançado** → **Acessar o
 agebackup (não seguro)**.
@@ -318,8 +327,11 @@ Arquivos que não mudaram no Drive são pulados:
   42 arquivos, 0 baixados, 42 inalterados
 ```
 
-O agebackup compara a data de modificação do Drive com a do arquivo local. Só
-rebaixa o que mudou.
+O agebackup compara a data de modificação do Drive com a do arquivo local e,
+para arquivos binários, também o tamanho. Só rebaixa o que mudou — um arquivo
+copiado com `cp -p` (mesmo `mtime`, conteúdo diferente) é detectado e baixado
+de novo. Documentos nativos do Workspace não têm tamanho útil no Drive, então
+nesses casos vale a data de modificação.
 
 ---
 
@@ -441,13 +453,17 @@ categoria da falha:
 | `operacao_longa` | Tipo que só o `files.download` (LRO) entrega (ex.: Google Vids) e cujo download falhou | Repita; se persistir, baixe pela web |
 | `grande_demais` | Passou de 10 MB e nem o `files.download`, nem o PDF, nem o editável deram certo | Baixe o original pela web |
 | `bloqueado` | O dono restringiu o download | Nada a fazer |
-| `permissao` | Sem permissão de leitura | Verifique a conta |
+| `permissao` | A conta autenticada não tem acesso (HTTP 401/403) | Verifique se a pasta foi compartilhada com a conta do backup |
 | `inexistente` | Sumiu do Drive durante o backup | Normal |
-| `cota_excedida` | Limite de requisições da API | Espere ou peça mais cota |
+| `cota_excedida` | Limite de requisições da API (HTTP 403 com motivo de *rate limit* ou 429) | Espere ou peça mais cota; a retentativa automática pode resolver |
 | `temporaria` | Erro 429/500/503 ou queda de rede | Repita; já tentou 3x sozinho |
 | `erro_local` | Disco cheio, permissão de pasta | Verifique o destino |
 | `erro_api` | Outro erro da API | Veja o detalhe no log |
 | `listagem` | A listagem do Drive parou no meio | Repita o backup |
+
+O **detalhe** no log mostra o status HTTP e o motivo da API, mas não a URL da
+requisição: ela pode conter um link assinado (token temporário) e não deve ser
+copiada para lugar nenhum.
 
 ### Documentos do Google
 
@@ -683,8 +699,11 @@ Com `keep_logs: 3`, o AgeBackup guarda apenas os 3 logs fechados mais recentes.
 Os anteriores são apagados (a contagem é por data/hora no nome, então a ordem é
 cronológica).
 
-> A retenção só apaga arquivos **comprimidos** (`.gz`) de execuções anteriores.
-> O log da execução corrente nunca é apagado, nem arquivos com nome inesperado.
+> A retenção apaga arquivos de execuções anteriores **comprimidos (`.gz`) ou
+> não comprimidos (`.log`)** — com `compress: false`, os logs fechados também
+> entram na contagem e são podados. O log da execução corrente nunca é apagado,
+> nem arquivos com nome inesperado. Uma falha de compressão não é reportada
+> como "removida": o arquivo permanece no disco.
 
 ### Como a virada é detectada
 
@@ -819,6 +838,9 @@ Para fixar o destino, use a seção `compactacao` do `agebackup.json` (ou a aba
 | `manter` | `0` a `60` | `0` = guardar tudo; N = manter os N mais recentes |
 | `prefixo` | texto | Texto entre a pasta e a data, ex.: `bkps_nuvem_20261019-1437.tar.gz` (vazio = sem prefixo) |
 | `full_a_cada` | `0` a `365` | Dias entre um full e o próximo (`7` = semanal; `0` = sempre full) |
+
+> A retenção preserva o full mais recente enquanto houver incrementais
+> guardados (ele é a base da restauração) e nunca apaga o arquivo recém-criado.
 
 > A pasta de destino **não** pode ficar dentro do backup: senão o próprio
 > arquivo entraria no backup e cresceria a cada execução.
@@ -957,6 +979,11 @@ usuário, senha, pasta remota e TLS**. Ao salvar, todos esses dados vão para o
 `agebackup.json`; a senha é cifrada com a chave de `.agebackup-ftp.key`, que
 fica ao lado do arquivo de configuração, com permissão restrita.
 
+> **Guarde a chave junto com o `agebackup.json`.** Se `.agebackup-ftp.key`
+> sumir, a senha salva não pode mais ser decifrada: o AgeBackup trata as
+> credenciais como vazias e pede para digitá-las de novo. Ele **não** gera uma
+> chave nova nesse caso, porque ela não decifraria o que já estava gravado.
+
 > **Importante:** a senha salva nunca é exibida de volta. O campo fica em
 > branco ao abrir a configuração: deixe-o vazio para manter a senha atual ou
 > digite uma nova para substituí-la. O botão **Mostrar** só revela o que você
@@ -1006,6 +1033,15 @@ Para usar um arquivo externo, aponte em `envio.credenciais`:
 | `credenciais` | caminho | Arquivo externo com host/usuário/senha (vazio = `ftp.ini`; os dados de `ftp` têm prioridade) |
 | `manter` | `0` a `365` | `0` = guardar tudo; N = manter os N mais recentes no servidor |
 | `pasta_remota` | texto | Padrão personalizado do caminho remoto (vazio = `/AAAA/MM/`) |
+
+> **Ordem das credenciais:** o `agebackup-enviar` (e a aba **Upload**) usa
+> primeiro a seção `ftp` do `agebackup.json`; o arquivo externo só é lido quando
+> host e usuário estão vazios. A opção `--credenciais P` força o arquivo
+> indicado, ignorando a seção `ftp`.
+
+> O arquivo recém-enviado é sempre preservado pela retenção, mesmo que seja o
+> mais antigo pelo nome. Para logs, a retenção considera apenas `.log.gz` e
+> `.log` — nunca apaga `.tar.gz` que eventualmente esteja na pasta `logs`.
 
 > **FTPS x FTP:** por padrão a conexão usa **FTPS explícito** na porta 21 (o
 > esperado por servidores como o Storage Box). Para FTP puro, use

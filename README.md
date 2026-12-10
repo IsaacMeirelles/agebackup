@@ -144,7 +144,9 @@ exemplo, `/opt/agebackup/agebackup.json`), e o assistente (`agebackup-setup`)
 reapresenta os valores atuais a cada execução, pedindo confirmação — nada
 precisa ser reescrito do zero. O arquivo legado em
 `~/.config/agebackup/config.json` é migrado automaticamente na primeira
-execução, se ainda existir.
+execução, se ainda existir. A migração grava primeiro um arquivo temporário e
+só depois troca pelo `agebackup.json`, com permissão `600`, para uma interrupção
+no meio da cópia não deixar uma configuração truncada.
 
 ## Executável autônomo
 
