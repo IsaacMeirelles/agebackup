@@ -1,0 +1,61 @@
+{
+  "atualizado_em": "2026-12-10",
+  "ambientes": {
+    "producao": {
+      "nome": "producao",
+      "host": "wsl-local",
+      "descricao": "Backup diario do Google Drive executado pelo cron deste WSL",
+      "codigo": {
+        "commit": "bda394c",
+        "describe": "v0.1.0-2-gbda394c-dirty",
+        "worktree_sujo": true,
+        "branch": "main",
+        "publicado_no_origin": false
+      },
+      "execucao": {
+        "tipo": "cron",
+        "agenda": "0 22 * * *",
+        "comando": "/home/isaac/projetos/agebackup/atualizar.sh >> /home/isaac/agebackup-atualizar.log 2>&1",
+        "passos": ["backup", "compactar", "enviar"],
+        "trava": "flock em ~/.cache/agebackup.lock"
+      },
+      "config": "/home/isaac/projetos/agebackup/agebackup.json",
+      "destino_backup": "/home/isaac/bkps",
+      "compactacao_destino": "/mnt/c/backups",
+      "envio": "FTP Hetzner (credenciais cifradas no agebackup.json)",
+      "artefatos": {
+        "diretorio": "dist/",
+        "build": "2f2dc6e",
+        "em_uso_pelo_cron": false,
+        "observacao": "build de 23/out, defasado em relacao ao working tree"
+      },
+      "tag": "producao-2026-12"
+    },
+    "homologacao": {
+      "nome": "homologacao",
+      "host": "wsl-local",
+      "descricao": "Build isolado para validar o codigo antes de promover a producao",
+      "codigo": {
+        "commit": "bda394c",
+        "origem": "git archive bda394c",
+        "worktree_sujo": false
+      },
+      "execucao": {
+        "tipo": "manual",
+        "agenda": null,
+        "comando": "~/agebackup-homolog/agebackup-backup --help"
+      },
+      "config": "/home/isaac/agebackup-homolog/agebackup.json",
+      "destino_backup": "/home/isaac/agebackup-homolog/dados",
+      "compactacao_destino": "/home/isaac/agebackup-homolog/dados/compactados",
+      "logs": "/home/isaac/agebackup-homolog/dados/logs",
+      "envio": null,
+      "artefatos": {
+        "diretorio": "/home/isaac/agebackup-homolog",
+        "hashes": "/home/isaac/agebackup-homolog/SHA256SUMS",
+        "build_info": "/home/isaac/agebackup-homolog/BUILD.md"
+      },
+      "observacoes": "sem credenciais reais, sem FTP e sem cron; nao toca em /home/isaac/bkps"
+    }
+  }
+}
