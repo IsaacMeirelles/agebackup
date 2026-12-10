@@ -24,6 +24,7 @@ from __future__ import annotations
 import io
 import os
 import re
+import time
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -45,6 +46,10 @@ SUFIXO_RECONSTRUIDO = ".reconstruido"
 
 # Tempo limite, em segundos, para baixar a mídia embutida (imagens).
 TIMEOUT_MIDIA = 30
+# Limites para a operação inteira: `urlopen(timeout=)` vale por cada leitura,
+# não pelo total. Um servidor lento pode manter a leitura viva indefinidamente.
+PRAZO_TOTAL_MIDIA = 120
+TETO_BYTES_MIDIA = 50 * 1024 * 1024
 
 
 class ReconstrucaoIndisponivel(Exception):
@@ -73,7 +78,7 @@ def _salvar(objeto: object, destino: Path) -> None:
     try:
         objeto.save(str(temporario))
         os.replace(temporario, destino)
-    except OSError:
+    except Exception:
         temporario.unlink(missing_ok=True)
         raise
 
@@ -87,9 +92,22 @@ def _baixar_url(url: str | None) -> bytes | None:
     """
     if not url:
         return None
+    inicio = time.monotonic()
     try:
         with urllib.request.urlopen(url, timeout=TIMEOUT_MIDIA) as resposta:
-            return resposta.read()
+            partes: list[bytes] = []
+            total = 0
+            while True:
+                if time.monotonic() - inicio > PRAZO_TOTAL_MIDIA:
+                    return None
+                bloco = resposta.read(64 * 1024)
+                if not bloco:
+                    break
+                total += len(bloco)
+                if total > TETO_BYTES_MIDIA:
+                    return None
+                partes.append(bloco)
+            return b"".join(partes)
     except OSError, ValueError:
         return None
 
@@ -132,9 +150,18 @@ def _tamanho_do_slide(documento: object, tamanho: dict) -> None:
         documento.slide_height = Emu(altura)
 
 
-def _elemento_de_slide(slide: object, elemento: dict) -> None:
-    """Recria um elemento (forma, imagem, tabela ou grupo) no slide."""
-    caixa = _caixa(elemento.get("elementProperties") or {})
+def _elemento_de_slide(
+    slide: object, elemento: dict, transformacao: dict | None = None
+) -> None:
+    """Recria um elemento (forma, imagem, tabela ou grupo) no slide.
+
+    Filhos de um grupo vêm em coordenadas do grupo; a transformação dele
+    (translação e escala) precisa ser aplicada para que não saiam deslocados.
+    """
+    props = elemento.get("elementProperties") or {}
+    caixa = _caixa(props)
+    if transformacao is not None:
+        caixa = _caixa_transformada(caixa, transformacao)
     if "image" in elemento:
         _imagem_de_slide(slide, elemento["image"], caixa)
     elif "table" in elemento:
@@ -142,8 +169,41 @@ def _elemento_de_slide(slide: object, elemento: dict) -> None:
     elif "shape" in elemento:
         _forma_de_slide(slide, elemento["shape"], caixa)
     elif "group" in elemento:
+        interna = _compor_transformacao(props.get("transform") or {}, transformacao)
         for filho in elemento["group"].get("children", []):
-            _elemento_de_slide(slide, filho)
+            _elemento_de_slide(slide, filho, interna)
+
+
+def _caixa_transformada(
+    caixa: tuple[int, int, int, int], transformacao: dict
+) -> tuple[int, int, int, int]:
+    esq, top, larg, alt = caixa
+    xl = float(transformacao.get("scaleX", 1) or 1)
+    yl = float(transformacao.get("scaleY", 1) or 1)
+    return (
+        int(float(transformacao.get("translateX", 0) or 0) + esq * xl),
+        int(float(transformacao.get("translateY", 0) or 0) + top * yl),
+        int(larg * xl),
+        int(alt * yl),
+    )
+
+
+def _compor_transformacao(interna: dict, externa: dict | None) -> dict:
+    """Compõe a transformação de um grupo com a do grupo que o contém."""
+    if externa is None:
+        return interna
+    xl = float(interna.get("scaleX", 1) or 1)
+    yl = float(interna.get("scaleY", 1) or 1)
+    return {
+        "translateX": float(externa.get("translateX", 0) or 0)
+        + float(interna.get("translateX", 0) or 0)
+        * float(externa.get("scaleX", 1) or 1),
+        "translateY": float(externa.get("translateY", 0) or 0)
+        + float(interna.get("translateY", 0) or 0)
+        * float(externa.get("scaleY", 1) or 1),
+        "scaleX": xl * float(externa.get("scaleX", 1) or 1),
+        "scaleY": yl * float(externa.get("scaleY", 1) or 1),
+    }
 
 
 def _caixa(props: dict) -> tuple[int, int, int, int]:
@@ -258,14 +318,17 @@ def _cor_solida(props: dict) -> str | None:
 def _paragrafos(texto: dict) -> list[str]:
     """Extrai os parágrafos de um ``TextContent`` do Slides.
 
-    O Slides fecha cada parágrafo com um ``paragraphMarker``, então a última
-    passagem costuma deixar um parágrafo vazio no fim: ele é descartado.
+    Na API, ``paragraphMarker`` **abre** um parágrafo e os ``textRun`` seguintes
+    são o conteúdo dele. Tratá-lo como fim (como faziam versões antigas) cria
+    uma linha em branco no início.
     """
-    acumulado: list[str] = [""]
+    acumulado: list[str] = []
     for elemento in texto.get("textElements", []):
         if "paragraphMarker" in elemento:
             acumulado.append("")
         elif "textRun" in elemento:
+            if not acumulado:
+                acumulado.append("")
             acumulado[-1] += elemento["textRun"].get("content", "")
 
     linhas = [linha.rstrip("\n") for linha in acumulado]
@@ -289,14 +352,35 @@ def docs_para_docx(service: Resource, file_id: str, destino: Path) -> Path:
     """Reconstrói um documento do Google em ``.docx``."""
     from docx import Document
 
-    documento = service.documents().get(documentId=file_id).execute()
+    documento = (
+        service.documents().get(documentId=file_id, includeTabsContent=True).execute()
+    )
     saida = Document()
-    objetos = documento.get("inlineObjects") or {}
-    for elemento in (documento.get("body") or {}).get("content", []):
-        if "paragraph" in elemento:
-            _paragrafo_de_docx(saida, elemento["paragraph"], objetos)
-        elif "table" in elemento:
-            _tabela_de_docx(saida, elemento["table"])
+
+    def _conteudo(corpo: dict, objetos: dict) -> None:
+        for elemento in corpo.get("content", []):
+            if "paragraph" in elemento:
+                _paragrafo_de_docx(saida, elemento["paragraph"], objetos)
+            elif "table" in elemento:
+                _tabela_de_docx(saida, elemento["table"])
+
+    def _conteudo_da_aba(aba: dict) -> None:
+        aba_doc = aba.get("documentTab") or {}
+        _conteudo(aba_doc.get("body") or {}, aba_doc.get("inlineObjects") or {})
+        for filha in aba.get("childTabs") or []:
+            _conteudo_da_aba(filha)
+
+    # Com `includeTabsContent=True` o conteúdo (inclusive as imagens) fica em
+    # `tabs[].documentTab`, não nos campos de nível superior do documento.
+    abas = documento.get("tabs") or []
+    if abas:
+        for aba in abas:
+            _conteudo_da_aba(aba)
+    else:
+        _conteudo(
+            documento.get("body") or {},
+            documento.get("inlineObjects") or {},
+        )
 
     _salvar(saida, destino)
     return destino
@@ -317,7 +401,7 @@ def _paragrafo_de_docx(documento: object, paragrafo: dict, objetos: dict) -> Non
             continue
         objeto = elemento.get("inlineObjectElement")
         if objeto is not None:
-            _imagem_de_docx(documento, objeto.get("inlineObjectId"), objetos)
+            _imagem_de_docx(saida, objeto.get("inlineObjectId"), objetos)
 
 
 def _nivel_de_titulo(estilo: str) -> int | None:
@@ -359,7 +443,8 @@ def _tamanho_em_pontos(font_size: dict | None) -> object | None:
     return Pt(float(magnitude))
 
 
-def _imagem_de_docx(documento: object, inline_id: str | None, objetos: dict) -> None:
+def _imagem_de_docx(paragrafo: object, inline_id: str | None, objetos: dict) -> None:
+    """Insere a imagem no ponto exato do parágrafo (não no fim do documento)."""
     if not inline_id:
         return
     propriedades = (objetos.get(inline_id) or {}).get("inlineObjectProperties") or {}
@@ -369,7 +454,7 @@ def _imagem_de_docx(documento: object, inline_id: str | None, objetos: dict) -> 
     if not dados:
         return
     try:
-        documento.add_picture(io.BytesIO(dados))
+        paragrafo.add_run().add_picture(io.BytesIO(dados))
     except Exception:  # noqa: BLE001 - formato de imagem que o python-docx não lê
         return
 
@@ -460,7 +545,13 @@ def _valores_da_aba(
     for inicio in range(1, total + 1, BLOCO_LINHAS):
         fim = min(inicio + BLOCO_LINHAS - 1, total)
         intervalo = f"{referencia}!A{inicio}:{ultima}{fim}"
-        valores.extend(_valores(service, file_id, intervalo))
+        bloco = _valores(service, file_id, intervalo)
+        # A API omite linhas vazias no fim de cada resposta. Sem preencher,
+        # as linhas seguintes subiriam e o conteúdo ficaria deslocado.
+        esperado = fim - inicio + 1
+        if fim < total and len(bloco) < esperado:
+            bloco = bloco + [[]] * (esperado - len(bloco))
+        valores.extend(bloco)
     return valores
 
 

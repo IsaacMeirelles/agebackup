@@ -54,7 +54,7 @@ class _ServicoDocs:
     def documents(self):
         return self
 
-    def get(self, documentId):
+    def get(self, documentId, includeTabsContent=False):
         return _Req(self._documento)
 
 
@@ -92,6 +92,21 @@ def _texto_slides(*conteudos: str) -> dict:
         elementos.append({"textRun": {"content": conteudo}})
         elementos.append({"paragraphMarker": {}})
     return {"textElements": elementos}
+
+
+def test_paragrafos_seguem_ordem_real_da_api():
+    # Na API do Slides o marker ABRE o parágrafo; o texto vem depois dele.
+    texto = {
+        "textElements": [
+            {"paragraphMarker": {}},
+            {"textRun": {"content": "primeiro\n"}},
+            {"paragraphMarker": {}},
+            {"textRun": {"content": "segundo\n"}},
+            {"paragraphMarker": {}},
+        ]
+    }
+
+    assert mod._paragrafos(texto) == ["primeiro", "segundo"]
 
 
 def _elemento(propriedades: dict, **extra) -> dict:
@@ -289,6 +304,61 @@ def test_docs_reconstroi_titulo_e_corpo(tmp_path):
     assert "Capitulo" in textos
     assert "Primeira frase. Negrito" in textos
     assert doc.paragraphs[0].style.name == "Heading 1"
+
+
+def test_docs_reconstroi_conteudo_das_abas(tmp_path):
+    """Com includeTabsContent o texto e as imagens ficam em documentTab."""
+    documento = {
+        "body": {"content": []},
+        "inlineObjects": {},
+        "tabs": [
+            {
+                "tabProperties": {"tabId": "t1", "title": "Aba 1"},
+                "documentTab": {
+                    "body": {
+                        "content": [
+                            {
+                                "paragraph": {
+                                    "elements": [
+                                        {"textRun": {"content": "dentro da aba\n"}}
+                                    ]
+                                }
+                            }
+                        ]
+                    },
+                    "inlineObjects": {},
+                },
+                "childTabs": [
+                    {
+                        "tabProperties": {"tabId": "t2", "title": "Filha"},
+                        "documentTab": {
+                            "body": {
+                                "content": [
+                                    {
+                                        "paragraph": {
+                                            "elements": [
+                                                {"textRun": {"content": "aba filha\n"}}
+                                            ]
+                                        }
+                                    }
+                                ]
+                            },
+                            "inlineObjects": {},
+                        },
+                    }
+                ],
+            }
+        ],
+    }
+    destino = tmp_path / "saida.docx"
+
+    docs_para_docx(_ServicoDocs(documento), "DOC", destino)
+
+    from docx import Document
+
+    textos = [p.text for p in Document(str(destino)).paragraphs if p.text]
+    assert "dentro da aba" in textos
+    assert "aba filha" in textos
 
 
 def test_docs_reconstroi_tabela(tmp_path):
