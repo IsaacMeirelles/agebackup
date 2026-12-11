@@ -1,10 +1,10 @@
 {
-  "atualizado_em": "2026-12-10",
+  "atualizado_em": "2026-12-11",
   "ambientes": {
     "producao": {
       "nome": "producao",
       "host": "wsl-local",
-      "descricao": "Backup diario do Google Drive executado pelo cron deste WSL",
+      "descricao": "Backup diario do Google Drive executado pelo cron deste WSL (pasta dedicada de producao, binarios)",
       "codigo": {
         "commit": "621cb32",
         "describe": "producao-2026-12-2",
@@ -17,19 +17,24 @@
       "execucao": {
         "tipo": "cron",
         "agenda": "0 22 * * *",
-        "comando": "/home/isaac/projetos/agebackup/atualizar.sh >> /home/isaac/agebackup-atualizar.log 2>&1",
-        "passos": ["backup", "compactar", "enviar"],
+        "comando": "/home/isaac/agebackup-producao/atualizar.sh >> /home/isaac/agebackup-atualizar.log 2>&1",
+        "passos": [
+          "backup",
+          "compactar",
+          "enviar"
+        ],
         "trava": "flock em ~/.cache/agebackup.lock"
       },
-      "config": "/home/isaac/projetos/agebackup/agebackup.json",
+      "config": "/home/isaac/agebackup-producao/agebackup.json",
       "destino_backup": "/home/isaac/bkps",
       "compactacao_destino": "/mnt/c/backups",
       "envio": "FTP Hetzner (credenciais cifradas no agebackup.json)",
       "artefatos": {
-        "diretorio": "dist/",
-        "build": "2f2dc6e",
-        "em_uso_pelo_cron": false,
-        "observacao": "build de 23/out, defasado em relacao ao codigo atual (621cb32)"
+        "diretorio": "/home/isaac/agebackup-producao",
+        "tipo": "binarios PyInstaller (sem uv/Python)",
+        "origem_build": "build da tag producao-2026-12-2 (621cb32), copiado de ~/agebackup-teste",
+        "rollback": "/home/isaac/agebackup-producao/.anterior-2f2dc6e (binarios anteriores)",
+        "observacao": "promocao manual via ambiente de teste; config e chave FTP sao mantidas"
       },
       "tag": "producao-2026-12-2",
       "tag_commit": "621cb32",
@@ -38,8 +43,8 @@
         "tag_commit": "bda394c"
       }
     },
-    "homologacao": {
-      "nome": "homologacao",
+    "teste": {
+      "nome": "teste",
       "host": "wsl-local",
       "descricao": "Build isolado para validar o codigo antes de promover a producao",
       "codigo": {
@@ -51,17 +56,17 @@
       "execucao": {
         "tipo": "manual",
         "agenda": null,
-        "comando": "~/agebackup-homolog/agebackup-backup --help"
+        "comando": "~/agebackup-teste/agebackup-backup --help"
       },
-      "config": "/home/isaac/agebackup-homolog/agebackup.json",
-      "destino_backup": "/home/isaac/agebackup-homolog/dados",
-      "compactacao_destino": "/home/isaac/agebackup-homolog/dados/compactados",
-      "logs": "/home/isaac/agebackup-homolog/dados/logs",
+      "config": "/home/isaac/agebackup-teste/agebackup.json",
+      "destino_backup": "/home/isaac/agebackup-teste/dados",
+      "compactacao_destino": "/home/isaac/agebackup-teste/dados/compactados",
+      "logs": "/home/isaac/agebackup-teste/dados/logs",
       "envio": null,
       "artefatos": {
-        "diretorio": "/home/isaac/agebackup-homolog",
-        "hashes": "/home/isaac/agebackup-homolog/SHA256SUMS",
-        "build_info": "/home/isaac/agebackup-homolog/BUILD.md"
+        "diretorio": "/home/isaac/agebackup-teste",
+        "hashes": "/home/isaac/agebackup-teste/SHA256SUMS",
+        "build_info": "/home/isaac/agebackup-teste/BUILD.md"
       },
       "observacoes": "sem credenciais reais, sem FTP e sem cron; nao toca em /home/isaac/bkps"
     }
