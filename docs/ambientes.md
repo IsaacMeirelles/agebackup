@@ -9,8 +9,8 @@ O que roda hoje no WSL deste usuário:
 
 | Item | Valor |
 | --- | --- |
-| Código | working tree de `main` em `/home/isaac/projetos/agebackup`, limpo no commit `621cb32` (`producao-2026-12-5-g621cb32`) |
-| Commit-base | `621cb32` (6 commits à frente do `origin/main`, não publicado) |
+| Código | working tree de `main` em `/home/isaac/projetos/agebackup`, limpo no commit de código `621cb32` (tag `producao-2026-12-2`); commits posteriores são só documentação |
+| Commit-base | `621cb32` (8 commits à frente do `origin/main`, não publicado) |
 | Execução | cron `0 22 * * *` → `/home/isaac/projetos/agebackup/atualizar.sh` |
 | Etapas | `backup → compactar → enviar`, com `flock` para evitar execução simultânea |
 | Configuração | `/home/isaac/projetos/agebackup/agebackup.json` |
@@ -18,7 +18,7 @@ O que roda hoje no WSL deste usuário:
 | Compactação | `/mnt/c/backups` |
 | Envio | FTP Hetzner (credenciais cifradas no `agebackup.json`) |
 | Artefatos | `dist/` — build de `2f2dc6e` (23/out), **defasado e não usado pelo cron** |
-| Tag | `producao-2026-12` no commit `bda394c` (marco do estado anterior; os 5 commits seguintes ainda não têm tag) |
+| Tag | `producao-2026-12-2` no commit `621cb32`; a tag anterior `producao-2026-12` marca `bda394c` |
 
 > O cron executa `uv run` a partir do working tree. Com a árvore limpa, a
 > produção é exatamente `621cb32`; novas alterações não commitadas entram no
@@ -31,7 +31,7 @@ Ambiente separado para compilar e validar o código antes de promover:
 | Item | Valor |
 | --- | --- |
 | Diretório | `~/agebackup-homolog/` |
-| Código | `git archive` do commit `621cb32` (árvore limpa e reproduzível) |
+| Código | `git archive` da tag `producao-2026-12-2` (`621cb32`), árvore limpa e reproduzível |
 | Execução | manual (sem cron) |
 | Configuração | `~/agebackup-homolog/agebackup.json` — sem credenciais reais |
 | Destino | `~/agebackup-homolog/dados` |
@@ -46,11 +46,11 @@ nem o cron de produção.
 ### Recompilar a homologação
 
 ```bash
-./packaging/build-homolog.sh 621cb32 "$HOME/agebackup-homolog"
+./packaging/build-homolog.sh producao-2026-12-2 "$HOME/agebackup-homolog"
 ```
 
-O primeiro argumento é a referência Git a compilar (use `HEAD` para o estado
-atual; o padrão do script é o histórico `bda394c`); o segundo, o diretório de
+O primeiro argumento é a referência Git a compilar (padrão: `HEAD`, o commit
+atual; alterações não commitadas ficam de fora); o segundo, o diretório de
 destino (padrão: `~/agebackup-homolog`). O script não instala nada: usa o
 `.venv` e o PyInstaller já presentes no projeto.
 

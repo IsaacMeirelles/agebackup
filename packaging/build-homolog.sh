@@ -10,12 +10,13 @@
 # Uso:
 #     ./packaging/build-homolog.sh [ref] [destino]
 #
-# Padroes: ref bda394c, destino ~/agebackup-homolog
+# Padroes: ref HEAD (o commit atual; alteracoes nao commitadas ficam de fora),
+# destino ~/agebackup-homolog
 
 set -euo pipefail
 
 raiz="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ref="${1:-bda394c}"
+ref="${1:-HEAD}"
 destino="${2:-$HOME/agebackup-homolog}"
 
 commit="$(git -C "$raiz" rev-parse --verify "${ref}^{commit}")"

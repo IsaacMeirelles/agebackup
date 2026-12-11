@@ -7,11 +7,12 @@
       "descricao": "Backup diario do Google Drive executado pelo cron deste WSL",
       "codigo": {
         "commit": "621cb32",
-        "describe": "producao-2026-12-5-g621cb32",
+        "describe": "producao-2026-12-2",
         "worktree_sujo": false,
         "branch": "main",
         "publicado_no_origin": false,
-        "a_frente_do_origin": 6
+        "a_frente_do_origin": 8,
+        "observacao": "commit de codigo; commits posteriores na main sao apenas documentacao"
       },
       "execucao": {
         "tipo": "cron",
@@ -30,9 +31,12 @@
         "em_uso_pelo_cron": false,
         "observacao": "build de 23/out, defasado em relacao ao codigo atual (621cb32)"
       },
-      "tag": "producao-2026-12",
-      "tag_commit": "bda394c",
-      "tag_observacao": "marco do estado anterior; os 5 commits seguintes ainda nao tem tag"
+      "tag": "producao-2026-12-2",
+      "tag_commit": "621cb32",
+      "tag_anterior": {
+        "tag": "producao-2026-12",
+        "tag_commit": "bda394c"
+      }
     },
     "homologacao": {
       "nome": "homologacao",
@@ -40,8 +44,8 @@
       "descricao": "Build isolado para validar o codigo antes de promover a producao",
       "codigo": {
         "commit": "621cb32",
-        "describe": "producao-2026-12-5-g621cb32",
-        "origem": "git archive 621cb32",
+        "describe": "producao-2026-12-2",
+        "origem": "git archive producao-2026-12-2",
         "worktree_sujo": false
       },
       "execucao": {
