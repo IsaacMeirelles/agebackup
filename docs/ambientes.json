@@ -6,11 +6,12 @@
       "host": "wsl-local",
       "descricao": "Backup diario do Google Drive executado pelo cron deste WSL",
       "codigo": {
-        "commit": "bda394c",
-        "describe": "v0.1.0-2-gbda394c-dirty",
-        "worktree_sujo": true,
+        "commit": "621cb32",
+        "describe": "producao-2026-12-5-g621cb32",
+        "worktree_sujo": false,
         "branch": "main",
-        "publicado_no_origin": false
+        "publicado_no_origin": false,
+        "a_frente_do_origin": 6
       },
       "execucao": {
         "tipo": "cron",
@@ -27,17 +28,20 @@
         "diretorio": "dist/",
         "build": "2f2dc6e",
         "em_uso_pelo_cron": false,
-        "observacao": "build de 23/out, defasado em relacao ao working tree"
+        "observacao": "build de 23/out, defasado em relacao ao codigo atual (621cb32)"
       },
-      "tag": "producao-2026-12"
+      "tag": "producao-2026-12",
+      "tag_commit": "bda394c",
+      "tag_observacao": "marco do estado anterior; os 5 commits seguintes ainda nao tem tag"
     },
     "homologacao": {
       "nome": "homologacao",
       "host": "wsl-local",
       "descricao": "Build isolado para validar o codigo antes de promover a producao",
       "codigo": {
-        "commit": "bda394c",
-        "origem": "git archive bda394c",
+        "commit": "621cb32",
+        "describe": "producao-2026-12-5-g621cb32",
+        "origem": "git archive 621cb32",
         "worktree_sujo": false
       },
       "execucao": {
