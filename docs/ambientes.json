@@ -1,5 +1,5 @@
 {
-  "atualizado_em": "2026-12-11",
+  "atualizado_em": "2026-12-13",
   "ambientes": {
     "producao": {
       "nome": "producao",
@@ -10,9 +10,9 @@
         "describe": "producao-2026-12-2",
         "worktree_sujo": false,
         "branch": "main",
-        "publicado_no_origin": false,
-        "a_frente_do_origin": 8,
-        "observacao": "commit de codigo; commits posteriores na main sao apenas documentacao"
+        "publicado_no_origin": true,
+        "a_frente_do_origin": 0,
+        "observacao": "commits posteriores (CLIs estritos, rotina empacotada e --check) ainda nao foram promovidos"
       },
       "execucao": {
         "tipo": "cron",
@@ -48,9 +48,9 @@
       "host": "wsl-local",
       "descricao": "Build isolado para validar o codigo antes de promover a producao",
       "codigo": {
-        "commit": "621cb32",
-        "describe": "producao-2026-12-2",
-        "origem": "git archive producao-2026-12-2",
+        "commit": "34c8642",
+        "describe": "v0.2.0-12-g34c8642",
+        "origem": "git archive HEAD",
         "worktree_sujo": false
       },
       "execucao": {

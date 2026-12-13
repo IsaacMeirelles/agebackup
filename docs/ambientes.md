@@ -37,7 +37,7 @@ Ambiente separado para compilar e validar o código antes de promover:
 | Item | Valor |
 | --- | --- |
 | Diretório | `~/agebackup-teste/` |
-| Código | `git archive` da tag `producao-2026-12-2` (`621cb32`), árvore limpa e reproduzível |
+| Código | `git archive HEAD` (`34c8642` — CLIs estritos, rotina empacotada e `--check`), árvore limpa e reproduzível |
 | Execução | manual (sem cron) |
 | Configuração | `~/agebackup-teste/agebackup.json` — sem credenciais reais |
 | Destino | `~/agebackup-teste/dados` |
@@ -52,7 +52,7 @@ nem o cron de produção.
 ### Recompilar o teste
 
 ```bash
-./packaging/build-homolog.sh producao-2026-12-2 "$HOME/agebackup-teste"
+./packaging/build-homolog.sh HEAD "$HOME/agebackup-teste"
 ```
 
 O primeiro argumento é a referência Git a compilar (padrão: `HEAD`, o commit
