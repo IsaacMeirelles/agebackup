@@ -425,3 +425,50 @@ class TestEnviarLogs:
 
         assert resultados == []
         assert enviados == []
+
+
+class TestMain:
+    def _sem_config(self, monkeypatch):
+        def explode(*a, **k):
+            raise AssertionError("config nao deveria ser lida")
+
+        monkeypatch.setattr("agebackup.backup.carregar_configuracao", explode)
+
+    def test_help_nao_carrega_config(self, monkeypatch, capsys):
+        self._sem_config(monkeypatch)
+
+        assert ftp.main(["--help"]) == 0
+        assert "Uso: agebackup-enviar" in capsys.readouterr().out
+
+    def test_version(self, monkeypatch, capsys):
+        self._sem_config(monkeypatch)
+
+        with pytest.raises(SystemExit) as erro:
+            ftp.main(["--version"])
+
+        assert erro.value.code == 0
+        assert capsys.readouterr().out.strip() == "agebackup-enviar 0.1.0"
+
+    def test_flag_desconhecida_sai_dois_antes_da_config(self, monkeypatch):
+        self._sem_config(monkeypatch)
+
+        with pytest.raises(SystemExit) as erro:
+            ftp.main(["--sem-log"])
+
+        assert erro.value.code == 2
+
+    def test_manter_invalido_e_erro_de_uso(self, monkeypatch, capsys):
+        self._sem_config(monkeypatch)
+
+        with pytest.raises(SystemExit) as erro:
+            ftp.main(["--manter", "muitos"])
+
+        assert erro.value.code == 2
+        assert "--manter" in capsys.readouterr().err
+
+    def test_sem_logs_esta_no_parser(self):
+        opcoes = {
+            opcao for acao in ftp._parser()._actions for opcao in acao.option_strings
+        }
+
+        assert "--sem-logs" in opcoes

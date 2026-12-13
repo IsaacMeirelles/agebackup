@@ -511,16 +511,21 @@ Criar `class TestMain:` em `tests/test_ftp.py`:
 
 ```python
 class TestMain:
-    def test_help_nao_carrega_config(self, monkeypatch, capsys):
+    def _sem_config(self, monkeypatch):
         def explode(*a, **k):
             raise AssertionError("config nao deveria ser lida")
 
         monkeypatch.setattr("agebackup.backup.carregar_configuracao", explode)
 
+    def test_help_nao_carrega_config(self, monkeypatch, capsys):
+        self._sem_config(monkeypatch)
+
         assert ftp.main(["--help"]) == 0
         assert "Uso: agebackup-enviar" in capsys.readouterr().out
 
-    def test_version(self, capsys):
+    def test_version(self, monkeypatch, capsys):
+        self._sem_config(monkeypatch)
+
         with pytest.raises(SystemExit) as erro:
             ftp.main(["--version"])
 
@@ -528,17 +533,16 @@ class TestMain:
         assert capsys.readouterr().out.strip() == "agebackup-enviar 0.1.0"
 
     def test_flag_desconhecida_sai_dois_antes_da_config(self, monkeypatch):
-        def explode(*a, **k):
-            raise AssertionError("config nao deveria ser lida")
-
-        monkeypatch.setattr("agebackup.backup.carregar_configuracao", explode)
+        self._sem_config(monkeypatch)
 
         with pytest.raises(SystemExit) as erro:
             ftp.main(["--sem-log"])
 
         assert erro.value.code == 2
 
-    def test_manter_invalido_e_erro_de_uso(self, capsys):
+    def test_manter_invalido_e_erro_de_uso(self, monkeypatch, capsys):
+        self._sem_config(monkeypatch)
+
         with pytest.raises(SystemExit) as erro:
             ftp.main(["--manter", "muitos"])
 
@@ -554,6 +558,9 @@ class TestMain:
 
         assert "--sem-logs" in opcoes
 ```
+
+O guarda `_sem_config` impede que a fase vermelha carregue a configuração real
+e chegue a conectar no servidor.
 
 (`import pytest` e `from agebackup import ftp` já devem existir; ajustar se preciso.)
 

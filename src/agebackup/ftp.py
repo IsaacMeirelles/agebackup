@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from agebackup import argumentos
 from agebackup import envios as envios_mod
 from agebackup.verificacao import SUFIXO_TMP
 
@@ -689,14 +690,7 @@ def _titulo(texto: str) -> None:
     print(f"\n{'=' * 62}\n  {texto}\n{'=' * 62}")
 
 
-def _valor(args: list[str], nome: str) -> str | None:
-    if nome not in args:
-        return None
-    indice = args.index(nome)
-    return args[indice + 1] if indice + 1 < len(args) else None
-
-
-def _titulo_ajuda() -> int:
+def _ajuda() -> int:
     _titulo("agebackup-enviar - ajuda")
     print(
         "  Uso: agebackup-enviar [opcoes]\n\n"
@@ -709,9 +703,25 @@ def _titulo_ajuda() -> int:
         "    --sem-logs            Nao envia os logs para conferencia remota\n"
         "    --conferir P          So confere o arquivo P, sem enviar\n"
         "    --dry-run             Simula, sem enviar nada\n"
+        "    --version             Mostra a versao e sai\n"
         "    -h, --help            Mostra esta ajuda"
     )
     return 0
+
+
+def _parser() -> argumentos.Parser:
+    """Flags do comando; a ajuda continua sendo a curada de `_ajuda`."""
+    parser = argumentos.criar("agebackup-enviar")
+    parser.add_argument("--arquivo")
+    parser.add_argument("--credenciais")
+    parser.add_argument("--manter", type=argumentos.inteiro)
+    parser.add_argument("--sem-verificacao", action="store_true")
+    parser.add_argument("--verificar-sha256", action="store_true")
+    parser.add_argument("--sem-logs", action="store_true")
+    parser.add_argument("--conferir")
+    parser.add_argument("--dry-run", action="store_true")
+    argumentos.adicionar_versao(parser)
+    return parser
 
 
 def _mais_recente(config) -> Path | None:
@@ -786,10 +796,12 @@ def _resumo_envio(resultado: ResultadoEnvio, manter: int, conferiu: str) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """Ponto de entrada do envio para FTP."""
-    args = list(sys.argv[1:] if argv is None else argv)
+    brutos = list(sys.argv[1:] if argv is None else argv)
 
-    if "--help" in args or "-h" in args:
-        return _titulo_ajuda()
+    if "-h" in brutos or "--help" in brutos:
+        return _ajuda()
+
+    args = _parser().parse_args(brutos)
 
     from agebackup.backup import carregar_configuracao
     from agebackup.config import ConfigError
@@ -800,7 +812,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  {error}", file=sys.stderr)
         return 1
 
-    extra_credenciais = _valor(args, "--credenciais")
+    extra_credenciais = args.credenciais
     caminho_credenciais = _caminho_credenciais(config, extra_credenciais)
 
     try:
@@ -819,20 +831,15 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
-    dry_run = "--dry-run" in args
-    verificacao = "--sem-verificacao" not in args
-    sha256_completo = "--verificar-sha256" in args
+    dry_run = args.dry_run
+    verificacao = not args.sem_verificacao
+    sha256_completo = args.verificar_sha256
 
     manter = config.envio.manter
-    manter_texto = _valor(args, "--manter")
-    if manter_texto is not None:
-        try:
-            manter = max(0, int(manter_texto))
-        except ValueError:
-            print(f"  --manter espera um numero: {manter_texto!r}", file=sys.stderr)
-            return 1
+    if args.manter is not None:
+        manter = max(0, args.manter)
 
-    arquivo_texto = _valor(args, "--arquivo") or _valor(args, "--conferir")
+    arquivo_texto = args.arquivo or args.conferir
     if arquivo_texto:
         arquivo = Path(arquivo_texto).expanduser()
     else:
@@ -843,10 +850,6 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 1
-
-    if "--conferir" in args and arquivo_texto is None:
-        print("  --conferir espera o caminho do arquivo.", file=sys.stderr)
-        return 1
 
     padrao = _padrao_remoto(config)
     pasta_destino = pasta_remota(datetime.now(), credenciais.pasta, padrao)
@@ -867,7 +870,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if dry_run:
         print(f"\n  Seria enviado {arquivo.name} para {credenciais.host}.")
-        if "--sem-logs" not in args:
+        if not args.sem_logs:
             destino_backup = Path(config.backup.destination).expanduser()
             pasta_logs = config.logs.pasta(destino_backup)
             logs = arquivos_de_log(pasta_logs)
@@ -878,7 +881,7 @@ def main(argv: list[str] | None = None) -> int:
         print("  Simulacao: nada foi enviado.")
         return 0
 
-    if "--conferir" in args:
+    if args.conferir:
         resultado = conferir(arquivo, credenciais, pasta=pasta_destino)
         if resultado.erro:
             print(f"\n  ERRO: {resultado.erro}", file=sys.stderr)
@@ -941,7 +944,7 @@ def main(argv: list[str] | None = None) -> int:
     codigo = _resumo_envio(resultado, manter, conferiu)
 
     # Conferência remota dos logs: enviados para /ano/mês/logs depois do tar.gz.
-    if not resultado.erro and "--sem-logs" not in args:
+    if not resultado.erro and not args.sem_logs:
         codigo = max(codigo, _enviar_logs(config, credenciais, padrao))
 
     return codigo
