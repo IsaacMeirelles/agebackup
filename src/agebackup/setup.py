@@ -7,6 +7,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from agebackup import argumentos
 from agebackup import config as config_mod
 from agebackup.config import (
     AUTH_ADC,
@@ -673,48 +674,63 @@ def _ajuda() -> int:
         "    --logs         Edita so a retencao dos logs\n"
         "    --compactacao  Edita so a politica de compactacao\n"
         "    --reset        Apaga a configuracao\n"
+        "    --version      Mostra a versao e sai\n"
         "    -h, --help     Mostra esta ajuda"
     )
     return 0
 
 
-def main() -> int:
+def _parser() -> argumentos.Parser:
+    """Flags do assistente; a ajuda continua sendo a curada de `_ajuda`."""
+    parser = argumentos.criar("agebackup-setup")
+    grupo = parser.add_mutually_exclusive_group()
+    grupo.add_argument("--status", action="store_true")
+    grupo.add_argument("--test", action="store_true")
+    grupo.add_argument("--logs", action="store_true")
+    grupo.add_argument("--compactacao", action="store_true")
+    grupo.add_argument("--reset", action="store_true")
+    argumentos.adicionar_versao(parser)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
     """Ponto de entrada da tela de configuração.
 
     Configuração corrompida deve virar mensagem amigável, não traceback.
     """
     try:
-        return _main()
+        return _main(argv)
     except ConfigError as error:
         print(f"\n  ERRO: configuração inválida: {error}", file=sys.stderr)
         return 1
 
 
-def _main() -> int:
+def _main(argv: list[str] | None = None) -> int:
     """Executa as opções do assistente (sem tratamento de ConfigError)."""
-    args = sys.argv[1:]
-
-    if "--help" in args or "-h" in args:
+    brutos = list(sys.argv[1:] if argv is None else argv)
+    if "-h" in brutos or "--help" in brutos:
         return _ajuda()
 
-    if "--status" in args:
+    args = _parser().parse_args(brutos)
+
+    if args.status:
         mostrar_status()
         return 0
 
-    if "--logs" in args:
+    if args.logs:
         return editar_logs()
 
-    if "--compactacao" in args:
+    if args.compactacao:
         return editar_compactacao()
 
-    if "--reset" in args:
+    if args.reset:
         if config_mod.clear():
             print(f"  Configuracao removida: {config_mod.CONFIG_FILE}")
         else:
             print("  Nao havia configuracao para remover.")
         return 0
 
-    if "--test" in args:
+    if args.test:
         cfg = config_mod.load()
         folder = cfg.backup.folder_id if cfg is not None else ""
         ok, mensagem, _ = config_mod.verify_connection(folder_id=folder)

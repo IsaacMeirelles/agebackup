@@ -40,7 +40,9 @@ class TestAjuda:
 
         assert codigo == 0
         assert rodou["sim"] is False
-        assert "Uso: agebackup-setup" in capsys.readouterr().out
+        saida = capsys.readouterr().out
+        assert "Uso: agebackup-setup" in saida
+        assert "--version" in saida
 
     def test_ajuda_mostra_version(self, capsys):
         assert cli.main(["--help"]) == 0
@@ -74,6 +76,25 @@ class TestParserEstrito:
 
         assert erro.value.code == 0
         assert capsys.readouterr().out.strip() == f"agebackup-backup {__version__}"
+
+    def test_setup_flag_desconhecida_sai_dois(self):
+        with pytest.raises(SystemExit) as erro:
+            setup.main(["--teste"])
+
+        assert erro.value.code == 2
+
+    def test_setup_acoes_exclusivas_saem_dois(self):
+        with pytest.raises(SystemExit) as erro:
+            setup.main(["--status", "--logs"])
+
+        assert erro.value.code == 2
+
+    def test_setup_version(self, capsys):
+        with pytest.raises(SystemExit) as erro:
+            setup.main(["--version"])
+
+        assert erro.value.code == 0
+        assert capsys.readouterr().out.strip() == f"agebackup-setup {__version__}"
 
 
 class TestDestinoInacessivel:
