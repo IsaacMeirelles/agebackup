@@ -3,6 +3,8 @@
 import tarfile
 from datetime import datetime
 
+import pytest
+
 from agebackup import compactacao
 from agebackup.compactacao import compactar
 from agebackup.config import (
@@ -244,7 +246,9 @@ class TestMain:
         codigo = compactacao.main()
 
         assert codigo == 0
-        assert "Uso: agebackup-compactar" in capsys.readouterr().out
+        saida = capsys.readouterr().out
+        assert "Uso: agebackup-compactar" in saida
+        assert "--version" in saida
 
     def test_sem_config_avisa_e_sai_um(self, monkeypatch, capsys):
         def explode() -> Config:
@@ -361,15 +365,45 @@ class TestMain:
         assert not destino_dir.exists()
         assert "Simulacao" in capsys.readouterr().out
 
-    def test_manter_invalido_avisa(self, monkeypatch, tmp_path, capsys):
-        origem = _backup(tmp_path)
-        monkeypatch.setattr(
-            compactacao, "carregar_configuracao", lambda: _config(origem)
-        )
-        monkeypatch.setattr("sys.argv", ["agebackup-compactar", "--manter", "muitos"])
+    def _sem_config(self, monkeypatch):
+        def explode():
+            raise AssertionError("config nao deveria ser lida")
 
-        assert compactacao.main() == 1
+        monkeypatch.setattr(compactacao, "carregar_configuracao", explode)
+
+    def test_manter_invalido_e_erro_de_uso(self, monkeypatch, capsys):
+        self._sem_config(monkeypatch)
+
+        with pytest.raises(SystemExit) as erro:
+            compactacao.main(["--manter", "muitos"])
+
+        assert erro.value.code == 2
         assert "--manter" in capsys.readouterr().err
+
+    def test_flag_desconhecida_nao_carrega_config(self, monkeypatch):
+        self._sem_config(monkeypatch)
+
+        with pytest.raises(SystemExit) as erro:
+            compactacao.main(["--fullx"])
+
+        assert erro.value.code == 2
+
+    def test_listar_nao_combina_com_tipo(self, monkeypatch):
+        self._sem_config(monkeypatch)
+
+        with pytest.raises(SystemExit) as erro:
+            compactacao.main(["--listar", "--full"])
+
+        assert erro.value.code == 2
+
+    def test_version(self, monkeypatch, capsys):
+        self._sem_config(monkeypatch)
+
+        with pytest.raises(SystemExit) as erro:
+            compactacao.main(["--version"])
+
+        assert erro.value.code == 0
+        assert capsys.readouterr().out.strip() == "agebackup-compactar 0.1.0"
 
     def test_listar_por_opcao(self, monkeypatch, tmp_path, capsys):
         origem = _backup(tmp_path)

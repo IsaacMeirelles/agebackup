@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+from agebackup import argumentos
 from agebackup.backup import carregar_configuracao
 from agebackup.config import (
     FULL_PADRAO_DIAS,
@@ -451,14 +452,6 @@ def _titulo(texto: str) -> None:
     print(f"\n{'=' * 62}\n  {texto}\n{'=' * 62}")
 
 
-def _valor(args: list[str], nome: str) -> str | None:
-    """Devolve o valor de uma opção `--nome valor`, se presente."""
-    if nome not in args:
-        return None
-    indice = args.index(nome)
-    return args[indice + 1] if indice + 1 < len(args) else None
-
-
 def _ajuda() -> int:
     """Mostra a ajuda do comando."""
     _titulo("agebackup-compactar - ajuda")
@@ -474,9 +467,27 @@ def _ajuda() -> int:
         "    --prefixo X    Texto entre a pasta e a data (<pasta>_X_AAAAMMDD-HHMM.tar.gz)\n"
         "    --listar       Lista os arquivos de compactacao ja gerados\n"
         "    --dry-run      Simula, sem gravar nada\n"
+        "    --version      Mostra a versao e sai\n"
         "    -h, --help     Mostra esta ajuda"
     )
     return 0
+
+
+def _parser() -> argumentos.Parser:
+    """Flags do comando; a ajuda continua sendo a curada de `_ajuda`."""
+    parser = argumentos.criar("agebackup-compactar")
+    grupo = parser.add_mutually_exclusive_group()
+    grupo.add_argument("--listar", action="store_true")
+    grupo.add_argument("--full", dest="tipo", action="store_const", const="full")
+    grupo.add_argument(
+        "--incremental", dest="tipo", action="store_const", const="incremental"
+    )
+    parser.add_argument("--destino")
+    parser.add_argument("--manter", type=argumentos.inteiro)
+    parser.add_argument("--prefixo")
+    parser.add_argument("--dry-run", action="store_true")
+    argumentos.adicionar_versao(parser)
+    return parser
 
 
 def _listar(config, destino_backup: Path) -> int:
@@ -504,10 +515,12 @@ def _listar(config, destino_backup: Path) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """Ponto de entrada da compactação do backup."""
-    args = list(sys.argv[1:] if argv is None else argv)
+    brutos = list(sys.argv[1:] if argv is None else argv)
 
-    if "--help" in args or "-h" in args:
+    if "-h" in brutos or "--help" in brutos:
         return _ajuda()
+
+    args = _parser().parse_args(brutos)
 
     try:
         config = carregar_configuracao()
@@ -517,27 +530,22 @@ def main(argv: list[str] | None = None) -> int:
 
     destino_backup = Path(config.backup.destination).expanduser()
 
-    if "--listar" in args:
+    if args.listar:
         return _listar(config, destino_backup)
 
-    extra = _valor(args, "--destino")
+    extra = args.destino
     destino_dir = (
         Path(extra).expanduser() if extra else config.compactacao.pasta(destino_backup)
     )
 
     manter = config.compactacao.manter
-    manter_texto = _valor(args, "--manter")
-    if manter_texto is not None:
-        try:
-            manter = max(MANTER_MINIMO, min(MANTER_MAXIMO, int(manter_texto)))
-        except ValueError:
-            print(f"  --manter espera um numero: {manter_texto!r}", file=sys.stderr)
-            return 1
+    if args.manter is not None:
+        manter = max(MANTER_MINIMO, min(MANTER_MAXIMO, args.manter))
 
-    dry_run = "--dry-run" in args
+    dry_run = args.dry_run
 
     prefixo = config.compactacao.prefixo
-    prefixo_texto = _valor(args, "--prefixo")
+    prefixo_texto = args.prefixo
     if prefixo_texto is not None:
         prefixo = ajustar_prefixo_compactacao(prefixo_texto)
         if prefixo_texto.strip() and not prefixo:
@@ -556,9 +564,9 @@ def main(argv: list[str] | None = None) -> int:
     # nos dias intermediarios. --full e --incremental forcam um dos dois.
     intervalo = config.compactacao.full_a_cada
     agora = datetime.now()
-    if "--full" in args:
+    if args.tipo == "full":
         tipo, base = TIPO_FULL, None
-    elif "--incremental" in args:
+    elif args.tipo == "incremental":
         tipo, base = decidir_tipo(destino_dir, agora, intervalo)
         if tipo != TIPO_INCREMENTAL:
             print(
