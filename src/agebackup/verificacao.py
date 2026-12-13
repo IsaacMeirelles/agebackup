@@ -133,3 +133,56 @@ def verificar(destino: Path) -> ResultadoCheck:
     resultado.fora_do_manifesto.sort()
     resultado.tamanho_divergente.sort()
     return resultado
+
+
+# Quantos itens de cada lista o relatório mostra antes de resumir o resto.
+LIMITE_MOSTRADOS = 10
+
+
+def exibir(resultado: ResultadoCheck, destino: Path, *, rotulo: str = "Destino") -> int:
+    """Imprime o relatório da conferência; devolve 0 (ok) ou 1 (problemas)."""
+    print(f"  {rotulo:<11}: {destino}")
+    print(
+        "  Manifesto  : "
+        + ("ausente ou ilegivel" if resultado.manifesto_inutilizavel else "ok")
+    )
+    print(f"  Verificados: {resultado.verificados}")
+
+    if resultado.faltando:
+        print(f"\n  Faltando no disco ({len(resultado.faltando)}):")
+        for caminho in resultado.faltando[:LIMITE_MOSTRADOS]:
+            print(f"    - {caminho}")
+        if len(resultado.faltando) > LIMITE_MOSTRADOS:
+            print(f"    ... e mais {len(resultado.faltando) - LIMITE_MOSTRADOS}.")
+
+    if resultado.tamanho_divergente:
+        print(f"\n  Tamanho divergente ({len(resultado.tamanho_divergente)}):")
+        for caminho, esperado, atual in resultado.tamanho_divergente[:LIMITE_MOSTRADOS]:
+            print(f"    - {caminho}  (manifesto {esperado}B, disco {atual}B)")
+        if len(resultado.tamanho_divergente) > LIMITE_MOSTRADOS:
+            resto = len(resultado.tamanho_divergente) - LIMITE_MOSTRADOS
+            print(f"    ... e mais {resto}.")
+
+    if resultado.tmp_orfaos:
+        print(f"\n  Temporarios residuais ({len(resultado.tmp_orfaos)}):")
+        for caminho in resultado.tmp_orfaos[:LIMITE_MOSTRADOS]:
+            print(f"    - {caminho}")
+        print("  (restos de execucoes interrompidas; nao atrapalham o backup)")
+
+    if resultado.fora_do_manifesto:
+        print(f"\n  Fora do manifesto ({len(resultado.fora_do_manifesto)}):")
+        for caminho in resultado.fora_do_manifesto[:LIMITE_MOSTRADOS]:
+            print(f"    - {caminho}")
+        if len(resultado.fora_do_manifesto) > LIMITE_MOSTRADOS:
+            print(
+                "    ... e mais "
+                f"{len(resultado.fora_do_manifesto) - LIMITE_MOSTRADOS}."
+            )
+        print("  (informativo: arquivos que o agebackup nao baixou)")
+
+    print()
+    if resultado.problemas:
+        print("  ERRO: backup incompleto ou conferencia impossivel.")
+        return 1
+    print(f"  OK: {resultado.verificados} arquivo(s) conferido(s).")
+    return 0

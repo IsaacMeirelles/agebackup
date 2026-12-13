@@ -1,7 +1,7 @@
 """Testes da verificação offline de integridade (--check)."""
 
 from agebackup import manifest as manifest_mod
-from agebackup.verificacao import verificar
+from agebackup.verificacao import exibir, verificar
 
 
 def _registro(drive_id: str = "F1", nome: str = "doc.txt", tamanho: int = 4):
@@ -132,3 +132,47 @@ def test_sidecar_registrado_como_companheira_nao_conta(tmp_path):
     # O sidecar nunca entra no manifesto, mas tambem nao e "arquivo alheio".
     assert resultado.fora_do_manifesto == []
     assert resultado.problemas is False
+
+
+def test_exibir_ok(tmp_path, capsys):
+    _preparar(tmp_path, {"doc.txt": _registro()}, {"doc.txt": b"abcd"})
+
+    codigo = exibir(verificar(tmp_path), tmp_path)
+
+    assert codigo == 0
+    saida = capsys.readouterr().out
+    assert f"Destino    : {tmp_path}" in saida
+    assert "Manifesto  : ok" in saida
+    assert "OK: 1 arquivo(s) conferido(s)." in saida
+
+
+def test_exibir_faltando_lista_e_retorna_um(tmp_path, capsys):
+    _preparar(tmp_path, {"doc.txt": _registro()}, {})
+
+    codigo = exibir(verificar(tmp_path), tmp_path)
+
+    assert codigo == 1
+    saida = capsys.readouterr().out
+    assert "Faltando no disco (1):" in saida
+    assert "doc.txt" in saida
+    assert "ERRO" in saida
+
+
+def test_exibir_temporario_e_aviso(tmp_path, capsys):
+    _preparar(tmp_path, {"doc.txt": _registro()}, {"doc.txt": b"abcd"})
+    (tmp_path / "parcial.tmp").write_bytes(b"x")
+
+    codigo = exibir(verificar(tmp_path), tmp_path)
+
+    assert codigo == 0
+    saida = capsys.readouterr().out
+    assert "Temporarios residuais (1):" in saida
+    assert "ERRO" not in saida
+
+
+def test_exibir_respeita_rotulo(tmp_path, capsys):
+    _preparar(tmp_path, {"doc.txt": _registro()}, {"doc.txt": b"abcd"})
+
+    exibir(verificar(tmp_path), tmp_path, rotulo="Snapshot")
+
+    assert "Snapshot   :" in capsys.readouterr().out
