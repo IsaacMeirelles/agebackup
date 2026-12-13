@@ -889,12 +889,12 @@ def _fonte_com_manifesto(base: Path, arquivos: dict[str, bytes]) -> None:
 class TestCheck:
     def test_verificar_snapshot_delega(self, tmp_path, monkeypatch):
         chamado = {}
-        monkeypatch.setattr(
-            rotina,
-            "verificar",
-            lambda caminho: chamado.setdefault("caminho", caminho)
-            or ResultadoCheck(),
-        )
+
+        def falso(caminho):
+            chamado["caminho"] = caminho
+            return ResultadoCheck()
+
+        monkeypatch.setattr(rotina, "verificar", falso)
 
         resultado = rotina.verificar_snapshot(tmp_path)
 

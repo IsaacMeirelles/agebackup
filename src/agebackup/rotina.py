@@ -20,7 +20,6 @@ enquanto algum hardlink para ele existir).
 
 from __future__ import annotations
 
-import argparse
 import errno
 import json
 import os
@@ -31,6 +30,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from agebackup import argumentos
 from agebackup.backup import carregar_configuracao, formatar_bytes
 from agebackup.config import (
     Config,
@@ -38,7 +38,7 @@ from agebackup.config import (
     DestinoRotinaConfig,
     ManterRotinaConfig,
 )
-from agebackup.verificacao import SUFIXO_TMP
+from agebackup.verificacao import SUFIXO_TMP, ResultadoCheck, exibir, verificar
 
 # Pasta (na fonte) com o estado da rotina. Fica fora dos snapshots.
 ROTINA_DIR = ".agebackup-rotina"
@@ -425,6 +425,26 @@ def _descrever(contagem: Contadores) -> str:
     return ", ".join(partes)
 
 
+def _destinos_ativos(
+    config: Config, nome_destino: str
+) -> tuple[list[DestinoRotinaConfig], str]:
+    """Destinos ativos (filtrados por nome); devolve erro quando não sobra nenhum."""
+    destinos = [destino for destino in config.rotina.destinos if destino.ativo]
+    duplicado = _validar_destinos(destinos)
+    if duplicado:
+        return [], duplicado
+    if nome_destino:
+        destinos = [destino for destino in destinos if destino.nome == nome_destino]
+        if not destinos:
+            return [], f"nenhum destino ativo com o nome {nome_destino!r}"
+    elif not destinos:
+        return [], (
+            "nenhum destino de rotina configurado.\n"
+            '  Adicione a chave "rotina" ao agebackup.json (veja o REQUISITOS.md).'
+        )
+    return destinos, ""
+
+
 def executar_rotina(
     config: Config,
     tipo: str,
@@ -438,26 +458,9 @@ def executar_rotina(
         print(f"  ERRO: backup nao encontrado em {fonte}", file=sys.stderr)
         return 1
 
-    destinos = [destino for destino in config.rotina.destinos if destino.ativo]
-    duplicado = _validar_destinos(destinos)
-    if duplicado:
-        print(f"  ERRO: {duplicado}", file=sys.stderr)
-        return 1
-
-    if nome_destino:
-        destinos = [destino for destino in destinos if destino.nome == nome_destino]
-        if not destinos:
-            print(
-                f"  ERRO: nenhum destino ativo com o nome {nome_destino!r}",
-                file=sys.stderr,
-            )
-            return 1
-    elif not destinos:
-        print(
-            "  ERRO: nenhum destino de rotina configurado.\n"
-            '  Adicione a chave "rotina" ao agebackup.json (veja o REQUISITOS.md).',
-            file=sys.stderr,
-        )
+    destinos, erro = _destinos_ativos(config, nome_destino)
+    if erro:
+        print(f"  ERRO: {erro}", file=sys.stderr)
         return 1
 
     _titulo(f"Rotina - {tipo}")
@@ -573,11 +576,21 @@ def executar_rotina(
     return 1 if falhou else 0
 
 
-def _status(config: Config) -> int:
+def _status(config: Config, nome_destino: str = "") -> int:
     """Mostra os snapshots existentes em cada destino."""
     _titulo("Rotina - status")
 
-    if not config.rotina.destinos:
+    destinos = list(config.rotina.destinos)
+    if nome_destino:
+        destinos = [destino for destino in destinos if destino.nome == nome_destino]
+        if not destinos:
+            print(
+                f"  ERRO: nenhum destino com o nome {nome_destino!r}",
+                file=sys.stderr,
+            )
+            return 1
+
+    if not destinos:
         print("\n  Nenhum destino configurado.")
         print('  Adicione a chave "rotina" ao agebackup.json (veja o REQUISITOS.md).')
         return 0
@@ -589,7 +602,7 @@ def _status(config: Config) -> int:
         f"diferencial={manter.diferencial or 'todos'}"
     )
 
-    for destino_cfg in config.rotina.destinos:
+    for destino_cfg in destinos:
         caminho = Path(destino_cfg.caminho).expanduser()
         situacao = "ativo" if destino_cfg.ativo else "inativo"
         print(f"\n  {destino_cfg.nome or caminho} ({situacao}): {caminho}")
@@ -617,12 +630,56 @@ def _status(config: Config) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Ponto de entrada da rotina (``agebackup-rotina``)."""
-    parser = argparse.ArgumentParser(
-        prog="agebackup-rotina",
-        description="Copia o backup local para destinos secundarios, em snapshots.",
-    )
+def verificar_snapshot(run_dir: Path) -> ResultadoCheck:
+    """Confere o snapshot contra o manifesto que ele mesmo carrega."""
+    return verificar(run_dir)
+
+
+def _check(config: Config, run_id: str = "", nome_destino: str = "") -> int:
+    """Confere os snapshots contra o manifesto embutido, sem tocar na rede."""
+    destinos, erro = _destinos_ativos(config, nome_destino)
+    if erro:
+        print(f"  ERRO: {erro}", file=sys.stderr)
+        return 1
+
+    _titulo("Rotina - check")
+    falhou = False
+    for destino_cfg in destinos:
+        caminho = Path(destino_cfg.caminho).expanduser()
+        nome = destino_cfg.nome or str(caminho)
+        if not caminho.is_dir():
+            print(f"  ERRO: destino inacessivel: {caminho}", file=sys.stderr)
+            falhou = True
+            continue
+
+        runs = _runs(caminho)
+        if run_id:
+            alvo = next((c for rid, _, c in runs if rid == run_id), None)
+            if alvo is None:
+                print(
+                    f"  ERRO: snapshot {run_id!r} nao encontrado em {caminho}",
+                    file=sys.stderr,
+                )
+                falhou = True
+                continue
+        elif runs:
+            alvo = runs[-1][2]
+        else:
+            print(f"  ERRO: nenhum snapshot em {caminho}", file=sys.stderr)
+            falhou = True
+            continue
+
+        print(f"\n  Destino  : {nome} ({caminho})")
+        codigo = exibir(verificar_snapshot(alvo), alvo, rotulo="Snapshot")
+        falhou = falhou or codigo != 0
+
+    return 1 if falhou else 0
+
+
+def _parser() -> argumentos.Parser:
+    """Parser do comando; a rotina usa a ajuda automática do argparse."""
+    parser = argumentos.criar("agebackup-rotina", auto_help=True)
+    parser.description = "Copia o backup local para destinos secundarios, em snapshots."
     grupo = parser.add_mutually_exclusive_group()
     grupo.add_argument(
         "--full",
@@ -648,6 +705,15 @@ def main(argv: list[str] | None = None) -> int:
     grupo.add_argument(
         "--status", action="store_true", help="mostra os snapshots existentes"
     )
+    grupo.add_argument(
+        "--check", action="store_true", help="confere os snapshots (offline)"
+    )
+    parser.add_argument(
+        "--run",
+        metavar="ID",
+        default="",
+        help="confere um snapshot especifico (exige --check e --destino)",
+    )
     parser.add_argument(
         "--destino",
         metavar="NOME",
@@ -657,9 +723,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--dry-run", action="store_true", help="simula, sem gravar nada"
     )
+    argumentos.adicionar_versao(parser)
     parser.set_defaults(tipo="incremental")
+    return parser
 
+
+def main(argv: list[str] | None = None) -> int:
+    """Ponto de entrada da rotina (``agebackup-rotina``)."""
+    parser = _parser()
     args = parser.parse_args(argv)
+
+    if args.run and not args.check:
+        parser.error("--run exige --check")
+    if args.run and not args.destino:
+        parser.error("--run exige --destino")
+    if args.run and not PADRAO_RUN.match(args.run):
+        parser.error("--run espera um id de snapshot")
 
     try:
         config = carregar_configuracao()
@@ -667,8 +746,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  {erro}", file=sys.stderr)
         return 1
 
+    if args.check:
+        return _check(config, args.run, args.destino)
+
     if args.status:
-        return _status(config)
+        return _status(config, args.destino)
 
     return executar_rotina(config, args.tipo, args.destino, dry_run=args.dry_run)
 

@@ -8,8 +8,10 @@ from pathlib import Path
 import pytest
 
 from agebackup import config as config_mod
+from agebackup import manifest as manifest_mod
 from agebackup import rotina
 from agebackup.config import Config, DestinoRotinaConfig, ManterRotinaConfig
+from agebackup.verificacao import ResultadoCheck
 
 
 def _criar(base: Path, arquivos: dict[str, bytes]) -> None:
@@ -593,6 +595,15 @@ class TestCli:
 
         assert erro.value.code == 2
 
+    def test_help_lista_check_e_version(self, capsys):
+        with pytest.raises(SystemExit) as erro:
+            rotina.main(["--help"])
+
+        assert erro.value.code == 0
+        texto = capsys.readouterr().out
+        assert "--check" in texto
+        assert "--version" in texto
+
 
 class TestConfig:
     def test_le_destinos_e_normaliza_retencao(self, tmp_path, monkeypatch):
@@ -660,3 +671,197 @@ class TestConfig:
         assert carregada.rotina.manter == ManterRotinaConfig(
             full=2, incremental=3, diferencial=4
         )
+
+
+def _fonte_com_manifesto(base: Path, arquivos: dict[str, bytes]) -> None:
+    """Cria a fonte como o backup real: arquivos + manifesto coerente."""
+    _criar(base, arquivos)
+    registros = {
+        nome: manifest_mod.Registro(
+            drive_id=f"F{indice}",
+            nome=Path(nome).name,
+            tamanho=len(conteudo),
+            modificado="2026-01-01T10:00:00Z",
+            baixado_em="2026-01-01T10:00:00Z",
+        )
+        for indice, (nome, conteudo) in enumerate(arquivos.items())
+    }
+    manifest_mod.salvar(base, registros)
+
+
+class TestCheck:
+    def test_verificar_snapshot_delega(self, tmp_path, monkeypatch):
+        chamado = {}
+
+        def falso(caminho):
+            chamado["caminho"] = caminho
+            return ResultadoCheck()
+
+        monkeypatch.setattr(rotina, "verificar", falso)
+
+        resultado = rotina.verificar_snapshot(tmp_path)
+
+        assert chamado["caminho"] == tmp_path
+        assert isinstance(resultado, ResultadoCheck)
+
+    def _snapshot(self, tmp_path):
+        fonte, destino = tmp_path / "fonte", tmp_path / "destino"
+        destino.mkdir()
+        _fonte_com_manifesto(fonte, {"a.txt": b"abc"})
+        config = _config(fonte, [("nas", destino)])
+        return fonte, destino, config
+
+    def test_snapshot_integro_retorna_zero(self, tmp_path, monkeypatch, capsys):
+        _, _, config = self._snapshot(tmp_path)
+        monkeypatch.setattr(rotina, "carregar_configuracao", lambda: config)
+        assert rotina.main(["--full"]) == 0
+
+        assert rotina.main(["--check"]) == 0
+
+        saida = capsys.readouterr().out
+        assert "Rotina - check" in saida
+        assert "OK: " in saida
+
+    def test_arquivo_faltando_retorna_um(self, tmp_path, monkeypatch, capsys):
+        _, destino, config = self._snapshot(tmp_path)
+        monkeypatch.setattr(rotina, "carregar_configuracao", lambda: config)
+        rotina.main(["--full"])
+        (_ultimo(destino, "full") / "a.txt").unlink()
+
+        assert rotina.main(["--check"]) == 1
+        assert "Faltando no disco (1):" in capsys.readouterr().out
+
+    def test_tamanho_divergente_retorna_um(self, tmp_path, monkeypatch):
+        _, destino, config = self._snapshot(tmp_path)
+        monkeypatch.setattr(rotina, "carregar_configuracao", lambda: config)
+        rotina.main(["--full"])
+        (_ultimo(destino, "full") / "a.txt").write_bytes(b"abcde")
+
+        assert rotina.main(["--check"]) == 1
+
+    def test_temporario_e_aviso(self, tmp_path, monkeypatch, capsys):
+        _, destino, config = self._snapshot(tmp_path)
+        monkeypatch.setattr(rotina, "carregar_configuracao", lambda: config)
+        rotina.main(["--full"])
+        (_ultimo(destino, "full") / "parcial.tmp").write_bytes(b"x")
+
+        assert rotina.main(["--check"]) == 0
+        saida = capsys.readouterr().out
+        assert "Temporarios residuais (1):" in saida
+
+    def test_run_escolhe_o_snapshot(self, tmp_path, monkeypatch, capsys):
+        _, destino, config = self._snapshot(tmp_path)
+        monkeypatch.setattr(rotina, "carregar_configuracao", lambda: config)
+        rotina.main(["--full"])
+        run_id = _ultimo(destino, "full").name
+
+        assert rotina.main(["--check", "--destino", "nas", "--run", run_id]) == 0
+        assert run_id in capsys.readouterr().out
+
+    def test_run_inexistente_retorna_um(self, tmp_path, monkeypatch):
+        _, _, config = self._snapshot(tmp_path)
+        monkeypatch.setattr(rotina, "carregar_configuracao", lambda: config)
+        rotina.main(["--full"])
+
+        assert (
+            rotina.main(
+                ["--check", "--destino", "nas", "--run", "2026-01-01T000000-full"]
+            )
+            == 1
+        )
+
+    def test_run_sem_destino_e_erro_de_uso(self, tmp_path, monkeypatch):
+        _, _, config = self._snapshot(tmp_path)
+        monkeypatch.setattr(rotina, "carregar_configuracao", lambda: config)
+
+        with pytest.raises(SystemExit) as erro:
+            rotina.main(["--check", "--run", "2026-01-01T000000-full"])
+
+        assert erro.value.code == 2
+
+    def test_run_com_caminho_e_erro_de_uso(self, tmp_path, monkeypatch):
+        _, _, config = self._snapshot(tmp_path)
+        monkeypatch.setattr(rotina, "carregar_configuracao", lambda: config)
+
+        with pytest.raises(SystemExit) as erro:
+            rotina.main(["--check", "--destino", "nas", "--run", "../../x"])
+
+        assert erro.value.code == 2
+
+    def test_snapshot_sem_manifesto_retorna_um(self, tmp_path, monkeypatch, capsys):
+        _, destino, config = self._snapshot(tmp_path)
+        monkeypatch.setattr(rotina, "carregar_configuracao", lambda: config)
+        (destino / "2026-01-01T000000-full").mkdir()
+
+        assert rotina.main(["--check"]) == 1
+        saida = capsys.readouterr().out
+        assert "ausente ou ilegivel" in saida
+        assert "ERRO" in saida
+
+    def test_destino_sem_snapshot_retorna_um(self, tmp_path, monkeypatch):
+        _, _, config = self._snapshot(tmp_path)
+        monkeypatch.setattr(rotina, "carregar_configuracao", lambda: config)
+
+        assert rotina.main(["--check"]) == 1
+
+    def test_sem_destinos_retorna_um(self, tmp_path, monkeypatch):
+        config = _config(tmp_path / "fonte", [])
+        monkeypatch.setattr(rotina, "carregar_configuracao", lambda: config)
+
+        assert rotina.main(["--check"]) == 1
+
+    def test_destino_inativo_e_ignorado(self, tmp_path, monkeypatch):
+        _, _, config = self._snapshot(tmp_path)
+        monkeypatch.setattr(rotina, "carregar_configuracao", lambda: config)
+        rotina.main(["--full"])
+        config.rotina.destinos[0].ativo = False
+
+        assert rotina.main(["--check", "--destino", "nas"]) == 1
+
+    def test_status_filtra_destino(self, tmp_path, monkeypatch, capsys):
+        fonte, destino = tmp_path / "fonte", tmp_path / "destino"
+        outro = tmp_path / "outro"
+        destino.mkdir()
+        outro.mkdir()
+        _fonte_com_manifesto(fonte, {"a.txt": b"abc"})
+        config = _config(fonte, [("nas", destino), ("usb", outro)])
+        monkeypatch.setattr(rotina, "carregar_configuracao", lambda: config)
+
+        assert rotina.main(["--status", "--destino", "nas"]) == 0
+
+        saida = capsys.readouterr().out
+        assert "nas (ativo)" in saida
+        assert "usb" not in saida
+
+    def test_status_destino_inativo_aparece(self, tmp_path, monkeypatch, capsys):
+        config = _config(tmp_path / "fonte", [("nas", tmp_path / "destino")])
+        config.rotina.destinos[0].ativo = False
+        monkeypatch.setattr(rotina, "carregar_configuracao", lambda: config)
+
+        assert rotina.main(["--status", "--destino", "nas"]) == 0
+        assert "nas (inativo)" in capsys.readouterr().out
+
+    def test_status_destino_desconhecido_retorna_um(self, tmp_path, monkeypatch):
+        config = _config(tmp_path / "fonte", [("nas", tmp_path / "destino")])
+        monkeypatch.setattr(rotina, "carregar_configuracao", lambda: config)
+
+        assert rotina.main(["--status", "--destino", "x"]) == 1
+
+    def test_check_com_tipo_e_erro_de_uso(self, tmp_path, monkeypatch):
+        _, _, config = self._snapshot(tmp_path)
+        monkeypatch.setattr(rotina, "carregar_configuracao", lambda: config)
+
+        with pytest.raises(SystemExit) as erro:
+            rotina.main(["--check", "--full"])
+
+        assert erro.value.code == 2
+
+    def test_version(self, tmp_path, monkeypatch, capsys):
+        _, _, config = self._snapshot(tmp_path)
+        monkeypatch.setattr(rotina, "carregar_configuracao", lambda: config)
+
+        with pytest.raises(SystemExit) as erro:
+            rotina.main(["--version"])
+
+        assert erro.value.code == 0
+        assert capsys.readouterr().out.strip() == "agebackup-rotina 0.1.0"
