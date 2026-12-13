@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from agebackup import argumentos
 from agebackup import falhas as falhas_mod
 from agebackup.backup import (
     carregar_configuracao,
@@ -189,6 +190,7 @@ def _ajuda() -> int:
         "    --reconstruir-grandes  Baixa o original/editavel dos grandes ja em PDF\n"
         "    --logs         Mostra os logs e a politica de rotacao\n"
         "    --check        Verifica a integridade do backup local (offline)\n"
+        "    --version      Mostra a versao e sai\n"
         "    -h, --help     Mostra esta ajuda"
     )
     return 0
@@ -289,19 +291,33 @@ def _check() -> int:
     return 0
 
 
-def main() -> int:
-    """Ponto de entrada do backup."""
-    args = sys.argv[1:]
-    dry_run = "--dry-run" in args
-    verbose = "--verbose" in args or "-v" in args
+def _parser() -> argumentos.Parser:
+    """Flags do comando; a ajuda continua sendo a curada de `_ajuda`."""
+    parser = argumentos.criar("agebackup-backup")
+    grupo = parser.add_mutually_exclusive_group()
+    grupo.add_argument("--check", action="store_true")
+    grupo.add_argument("--falhas", action="store_true")
+    grupo.add_argument("--listar-grandes", action="store_true")
+    grupo.add_argument("--reconstruir-grandes", action="store_true")
+    grupo.add_argument("--logs", action="store_true")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("-v", "--verbose", action="store_true")
+    argumentos.adicionar_versao(parser)
+    return parser
 
-    if "--help" in args or "-h" in args:
+
+def main(argv: list[str] | None = None) -> int:
+    """Ponto de entrada do backup."""
+    brutos = list(sys.argv[1:] if argv is None else argv)
+    if "-h" in brutos or "--help" in brutos:
         return _ajuda()
 
-    if "--check" in args:
+    args = _parser().parse_args(brutos)
+
+    if args.check:
         return _check()
 
-    if "--falhas" in args:
+    if args.falhas:
         try:
             config = carregar_configuracao()
         except ConfigError as error:
@@ -310,7 +326,7 @@ def main() -> int:
         mostrar_falhas(config.logs.pasta(Path(config.backup.destination).expanduser()))
         return 0
 
-    if "--listar-grandes" in args:
+    if args.listar_grandes:
         try:
             config = carregar_configuracao()
         except ConfigError as error:
@@ -319,12 +335,15 @@ def main() -> int:
         listar_grandes(config, Path(config.backup.destination).expanduser())
         return 0
 
-    if "--reconstruir-grandes" in args:
+    if args.reconstruir_grandes:
         return _reconstruir_grandes()
 
-    if "--logs" in args:
+    if args.logs:
         mostrar_logs()
         return 0
+
+    dry_run = args.dry_run
+    verbose = args.verbose
 
     try:
         config = carregar_configuracao()

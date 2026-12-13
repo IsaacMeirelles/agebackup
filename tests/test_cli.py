@@ -2,7 +2,9 @@
 
 from pathlib import Path
 
-from agebackup import cli, setup
+import pytest
+
+from agebackup import __version__, cli, setup
 from agebackup.config import AccountConfig, BackupConfig, Config
 
 
@@ -39,6 +41,39 @@ class TestAjuda:
         assert codigo == 0
         assert rodou["sim"] is False
         assert "Uso: agebackup-setup" in capsys.readouterr().out
+
+    def test_ajuda_mostra_version(self, capsys):
+        assert cli.main(["--help"]) == 0
+        assert "--version" in capsys.readouterr().out
+
+
+class TestParserEstrito:
+    def test_flag_desconhecida_nao_executa_backup(self, monkeypatch):
+        chamou = {"sim": False}
+        monkeypatch.setattr(
+            cli,
+            "executar_backup",
+            lambda *a, **k: chamou.__setitem__("sim", True),
+        )
+
+        with pytest.raises(SystemExit) as erro:
+            cli.main(["--dryrun"])
+
+        assert erro.value.code == 2
+        assert chamou["sim"] is False
+
+    def test_acao_exclusiva_sai_dois(self):
+        with pytest.raises(SystemExit) as erro:
+            cli.main(["--check", "--falhas"])
+
+        assert erro.value.code == 2
+
+    def test_version(self, capsys):
+        with pytest.raises(SystemExit) as erro:
+            cli.main(["--version"])
+
+        assert erro.value.code == 0
+        assert capsys.readouterr().out.strip() == f"agebackup-backup {__version__}"
 
 
 class TestDestinoInacessivel:
