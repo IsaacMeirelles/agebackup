@@ -42,3 +42,10 @@ token.json
 
 # Exportações de sessão (não fazem parte do projeto)
 session-*.md
+
+# Artefatos locais de diagrama (a versão publicada fica em docs/arquitetura.*)
+ARQUITETURA.mmd
+architecture-diagram.html
+diagrams/
+docs/mermaid-diagram-*.mmd
+mermaid-diagram-*.mmd

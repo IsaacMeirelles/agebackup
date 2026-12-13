@@ -23,8 +23,8 @@ Pasta dedicada, isolada do desenvolvimento. O cron executa os binários daqui.
 | Destino local | `/home/isaac/bkps` |
 | Compactação | `/mnt/c/backups` |
 | Envio | FTP Hetzner (credenciais cifradas no `agebackup.json`) |
-| Artefatos | binários PyInstaller do build da tag `producao-2026-12-2` (`621cb32`), copiados de `~/agebackup-teste/` |
-| Rollback | cópia dos binários anteriores (`2f2dc6e`) em `~/agebackup-producao/.anterior-2f2dc6e/` |
+| Artefatos | binários PyInstaller do build da tag `producao-2026-12-3` (`34c8642`), copiados de `~/agebackup-teste/` |
+| Rollback | binários anteriores (`621cb32`) em `~/agebackup-producao/.anterior-621cb32/` (o rollback da promoção anterior segue em `.anterior-2f2dc6e/`) |
 
 > O cron **não** usa `~/projetos/agebackup` nem `uv`. A promoção é manual e
 > sempre passa pelo ambiente de teste (veja abaixo); o `agebackup.json` e o

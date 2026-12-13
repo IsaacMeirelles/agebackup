@@ -6,13 +6,13 @@
       "host": "wsl-local",
       "descricao": "Backup diario do Google Drive executado pelo cron deste WSL (pasta dedicada de producao, binarios)",
       "codigo": {
-        "commit": "621cb32",
-        "describe": "producao-2026-12-2",
+        "commit": "34c8642",
+        "describe": "v0.2.0-12-g34c8642",
         "worktree_sujo": false,
         "branch": "main",
-        "publicado_no_origin": true,
-        "a_frente_do_origin": 0,
-        "observacao": "commits posteriores (CLIs estritos, rotina empacotada e --check) ainda nao foram promovidos"
+        "publicado_no_origin": false,
+        "a_frente_do_origin": 12,
+        "observacao": "commits desta fase (CLIs estritos, rotina empacotada e --check) ainda nao publicados no origin"
       },
       "execucao": {
         "tipo": "cron",
@@ -32,15 +32,15 @@
       "artefatos": {
         "diretorio": "/home/isaac/agebackup-producao",
         "tipo": "binarios PyInstaller (sem uv/Python)",
-        "origem_build": "build da tag producao-2026-12-2 (621cb32), copiado de ~/agebackup-teste",
-        "rollback": "/home/isaac/agebackup-producao/.anterior-2f2dc6e (binarios anteriores)",
+        "origem_build": "build da tag producao-2026-12-3 (34c8642), copiado de ~/agebackup-teste",
+        "rollback": "/home/isaac/agebackup-producao/.anterior-621cb32 (binarios anteriores)",
         "observacao": "promocao manual via ambiente de teste; config e chave FTP sao mantidas"
       },
-      "tag": "producao-2026-12-2",
-      "tag_commit": "621cb32",
+      "tag": "producao-2026-12-3",
+      "tag_commit": "34c8642",
       "tag_anterior": {
-        "tag": "producao-2026-12",
-        "tag_commit": "bda394c"
+        "tag": "producao-2026-12-2",
+        "tag_commit": "621cb32"
       }
     },
     "teste": {

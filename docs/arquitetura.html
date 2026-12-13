@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AgeBackup — Arquitetura do sistema</title>
+<style>
+  :root {
+    --green: #2e7d32;  --green-wire: #43a047;  --green-pkt: #66bb6a;
+    --red:    #c62828; --red-wire:    #e53935;  --red-pkt:    #ef5350;
+    --yellow: #a16207; --yellow-wire: #f59e0b;  --yellow-pkt: #fcd34d;
+    --blue:   #1a73e8; --blue-wire:   #1a73e8;  --blue-pkt:   #4d90fe;
+    --gray:   #5f6368; --gray-wire:   #80868d;  --gray-pkt:   #9aa0a6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 18px 22px 30px;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: #fff; color: #202124;
+  }
+  h1 { font-size: 21px; margin: 0 0 2px; }
+  p.sub { margin: 0 0 12px; color: #5f6368; font-size: 13.5px; }
+
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+  button {
+    font: inherit; font-size: 12.5px; cursor: pointer;
+    border: 1.5px solid #dadce0; background: #fff; color: #202124;
+    border-radius: 8px; padding: 6px 12px;
+  }
+  button:hover { background: #f1f3f4; }
+  button.primary { background: #1a73e8; border-color: #1a73e8; color: #fff; font-weight: 600; }
+  button.primary:hover { background: #1765cc; }
+  button.chip.step-on, .chip.on { border-color: var(--blue); color: var(--blue); background: #e8f1fd; font-weight: 600; }
+  #status { font-size: 12.5px; color: #5f6368; margin-left: auto; font-style: italic; }
+  .hint { font-size: 11.5px; color: #80868d; margin: 0 0 8px; }
+  .stage { overflow-x: auto; }
+  svg { display: block; width: 100%; min-width: 1280px; height: auto; }
+
+  /* Caixas */
+  .box-external rect, .box-external { fill: #e8f1fd; stroke: #1a73e8; }
+  .box-mod rect { fill: #fff; stroke: #b9c0c8; }
+  .box-store rect { fill: #f1f3f4; stroke: #9aa0a6; }
+  .t-title { font-size: 15px; font-weight: 700; fill: #202124; }
+  .t-ext   { font-size: 15px; font-weight: 700; fill: #1a73e8; }
+  .t-mod   { font-size: 13px; font-weight: 700; fill: #202124; }
+  .t-body  { font-size: 11.5px; fill: #5f6368; }
+  .t-note  { font-size: 11.5px; fill: #5f6368; }
+  .t-store { font-size: 13px; font-weight: 700; fill: #3c4043; }
+  .t-storebody { font-size: 11.5px; fill: #5f6368; }
+
+  /* Fluxos animados */
+  .wire {
+    fill: none; stroke-width: 2.6; stroke-linecap: round;
+    stroke-dasharray: 1; stroke-dashoffset: 1;
+  }
+  .pkt {
+    fill: none; stroke-width: 5; stroke-linecap: round;
+    stroke-dasharray: .15 .85; opacity: 0;
+  }
+  .f-green  .wire { stroke: var(--green-wire); }
+  .f-red    .wire { stroke: var(--red-wire); }
+  .f-yellow .wire { stroke: var(--yellow-wire); }
+  .f-blue   .wire { stroke: var(--blue-wire); }
+  .f-gray   .wire { stroke: var(--gray-wire); }
+  .f-green  .pkt { stroke: var(--green-pkt); }
+  .f-red    .pkt { stroke: var(--red-pkt); }
+  .f-yellow .pkt { stroke: var(--yellow-pkt); }
+  .f-blue   .pkt { stroke: var(--blue-pkt); }
+  .f-gray   .pkt { stroke: var(--gray-pkt); }
+
+  @keyframes draw   { to { stroke-dashoffset: 0; } }
+  @keyframes travel { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -0.85; } }
+  @keyframes fadein { to { opacity: 1; } }
+
+  .flow.on .wire { animation: draw 1.15s ease-out forwards; }
+  .flow.on .pkt  { opacity: 1; animation: travel 1.15s linear forwards; }
+  .lbl {
+    font-size: 11.5px; font-weight: 600; opacity: 0;
+    paint-order: stroke fill; stroke: #fff; stroke-width: 4px; stroke-linejoin: round;
+  }
+  .lbl-green  { fill: var(--green); }
+  .lbl-red    { fill: var(--red); }
+  .lbl-yellow { fill: var(--yellow); }
+  .lbl-blue   { fill: var(--blue); }
+  .lbl-gray   { fill: var(--gray); }
+  .flow.on .lbl { animation: fadein .45s ease .25s forwards; }
+
+  /* Vista estatica de fallback: tudo visivel */
+  svg.static .wire { stroke-dashoffset: 0 !important; animation: none !important; }
+  svg.static .pkt  { display: none !important; }
+  svg.static .lbl  { opacity: 1 !important; animation: none !important; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .wire { stroke-dashoffset: 0 !important; animation: none !important; }
+    .pkt  { display: none !important; }
+    .lbl  { opacity: 1 !important; animation: none !important; }
+  }
+</style>
+</head>
+<body>
+<h1>AgeBackup — arquitetura do sistema</h1>
+<p class="sub">Google Drive → backup local (tier-1) → compactação/FTP e cópia secundária (tier-2) · hard links apenas dentro do destino · regra 3-2-1</p>
+
+<div class="controls">
+  <button id="btnPlay" class="primary">▶ Animar fluxo completo</button>
+  <button id="btnReset">↺ Reiniciar</button>
+  <button id="btnStatic">Ver estático</button>
+  <span id="chips"></span>
+</div>
+<p class="hint" id="status"></p>
+<p class="hint">Clique num passo para animar só ele · o ciclo completo leva ~16 s · nenhum host real, e-mail ou credencial aparece aqui · use “Ver estático” para imprimir.</p>
+<p class="hint">FTPS: canal cifrado; o certificado do Storage Box não é validado (<code>CERT_NONE</code>) — intencional para esse servidor.</p>
+
+<div class="stage">
+<svg id="d" viewBox="0 0 1500 1120" xmlns="http://www.w3.org/2000/svg" role="img"
+     aria-label="Diagrama de arquitetura do AgeBackup: Drive, aplicação, backup local, compactação, FTP e rotina">
+  <defs>
+    <marker id="m-green"  markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto-start-reverse"><path d="M0 0 L9 4.5 L0 9 z" fill="#43a047"/></marker>
+    <marker id="m-red"    markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto-start-reverse"><path d="M0 0 L9 4.5 L0 9 z" fill="#e53935"/></marker>
+    <marker id="m-yellow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto-start-reverse"><path d="M0 0 L9 4.5 L0 9 z" fill="#f59e0b"/></marker>
+    <marker id="m-blue"   markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto-start-reverse"><path d="M0 0 L9 4.5 L0 9 z" fill="#1a73e8"/></marker>
+    <marker id="m-gray"   markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto-start-reverse"><path d="M0 0 L9 4.5 L0 9 z" fill="#80868d"/></marker>
+  </defs>
+
+  <text class="t-title" x="60" y="52">AgeBackup — Python 3.14 · uv</text>
+  <text class="t-body" x="60" y="76">7 entry points · 5 binários PyInstaller · espelho do Drive + 2º destino</text>
+
+  <!-- Google Drive -->
+  <g class="box-external">
+    <rect x="500" y="20" width="500" height="100" rx="10" stroke-width="1.6"/>
+    <text class="t-ext" x="526" y="52">Google Drive (serviço externo)</text>
+    <text class="t-body" x="526" y="76" style="fill:#174ea6" font-weight="600">files.list · export · get_media · download (LRO) · supportsAllDrives</text>
+    <text class="t-body" x="526" y="98">somente-leitura · Meu Drive + compartilhados · ADC ou Service Account</text>
+  </g>
+
+  <!-- Legenda -->
+  <g>
+    <rect x="1020" y="20" width="420" height="175" rx="10" fill="#fff" stroke="#dadce0"/>
+    <text class="t-mod" x="1040" y="46">Legenda</text>
+    <g stroke-width="3" stroke-linecap="round">
+      <line x1="1040" y1="72"  x2="1072" y2="72"  stroke="#43a047"/>
+      <line x1="1040" y1="96"  x2="1072" y2="96"  stroke="#e53935"/>
+      <line x1="1040" y1="120" x2="1072" y2="120" stroke="#f59e0b"/>
+      <line x1="1040" y1="144" x2="1072" y2="144" stroke="#1a73e8"/>
+      <line x1="1040" y1="168" x2="1072" y2="168" stroke="#80868d"/>
+    </g>
+    <text class="t-body" x="1082" y="76"  font-weight="600" fill="#2e7d32">caminho feliz — download, manifesto, snapshot</text>
+    <text class="t-body" x="1082" y="100" font-weight="600" fill="#c62828">falha persistente → .agebackup-falhas.log</text>
+    <text class="t-body" x="1082" y="124" font-weight="600" fill="#a16207">atenção — nativo &gt; 10 MB, export com limite</text>
+    <text class="t-body" x="1082" y="148" font-weight="600" fill="#1a73e8">tráfego com serviço externo (Drive, FTP)</text>
+    <text class="t-body" x="1082" y="172" font-weight="600" fill="#5f6368">configuração, logs e estado local</text>
+  </g>
+
+  <!-- Aplicação -->
+  <g>
+    <rect x="60" y="180" width="900" height="470" rx="12" fill="#f7f8fa" stroke="#9aa0a6" stroke-width="1.5"/>
+    <text class="t-mod" x="80" y="208">Aplicação — GUI Tkinter + entry points, mesmo núcleo</text>
+
+    <g class="box-mod">
+      <rect x="90" y="230" width="205" height="120" rx="8"/>
+      <text class="t-mod" x="102" y="254">GUI (Tkinter)</text>
+      <text class="t-body" x="102" y="276">agebackup-gui · 7 abas</text>
+      <text class="t-body" x="102" y="294">início · config · backup</text>
+      <text class="t-body" x="102" y="312">compactar · upload · restore · log</text>
+      <text class="t-body" x="102" y="330">F1 · Ctrl-S · Ctrl-Q</text>
+    </g>
+
+    <g class="box-mod">
+      <rect x="90" y="370" width="205" height="110" rx="8"/>
+      <text class="t-mod" x="102" y="394">CLI (argparse)</text>
+      <text class="t-body" x="102" y="416">setup · backup · compactar</text>
+      <text class="t-body" x="102" y="434">enviar · rotina · agebackup</text>
+      <text class="t-body" x="102" y="452">--dry-run · --check · --falhas</text>
+      <text class="t-body" x="102" y="470">status e lock em atualizar.sh</text>
+    </g>
+
+    <g class="box-mod">
+      <rect x="320" y="230" width="250" height="90" rx="8"/>
+      <text class="t-mod" x="332" y="254">Cliente Drive (drive.py)</text>
+      <text class="t-body" x="332" y="276">listagem paginada · supportsAllDrives</text>
+      <text class="t-body" x="332" y="296">retry linear 2 s × tentativa (padrão 3)</text>
+    </g>
+
+    <g class="box-mod">
+      <rect x="320" y="340" width="280" height="140" rx="8"/>
+      <text class="t-mod" x="332" y="364">Motor de backup (backup.py)</text>
+      <text class="t-body" x="332" y="386">delta: mtime + tamanho (novo/mudou/saiu)</text>
+      <text class="t-body" x="332" y="406">download com retry · mtime preservado</text>
+      <text class="t-body" x="332" y="426">renome/movimento seguido; conflito = sufixo</text>
+      <text class="t-body" x="332" y="446">nunca sobrescreve · remoções classificadas</text>
+      <text class="t-body" x="332" y="466">nenhum arquivo local é apagado na cópia</text>
+    </g>
+
+    <g class="box-mod">
+      <rect x="620" y="230" width="210" height="96" rx="8"/>
+      <text class="t-mod" x="632" y="254">Reconstruir (reconstruir.py)</text>
+      <text class="t-body" x="632" y="276">nativos grandes → editável</text>
+      <text class="t-body" x="632" y="294">.docx/.pptx/.xlsx .reconstruido</text>
+      <text class="t-body" x="632" y="312">Doc: .md só se a API falhar</text>
+    </g>
+
+    <g class="box-mod">
+      <rect x="620" y="340" width="210" height="70" rx="8"/>
+      <text class="t-mod" x="632" y="364">Rotação de logs (rotacao.py)</text>
+      <text class="t-body" x="632" y="386">.log/.log.gz · retém 7</text>
+    </g>
+
+    <g class="box-mod">
+      <rect x="620" y="430" width="210" height="70" rx="8"/>
+      <text class="t-mod" x="632" y="454">Verificação (verificacao.py)</text>
+      <text class="t-body" x="632" y="476">--check offline · órfãos informativos</text>
+    </g>
+
+    <text class="t-note" x="90"  y="520">CLI e GUI usam o mesmo núcleo: motor + cliente + manifesto.</text>
+    <text class="t-note" x="90"  y="540">A GUI agrega compactação, upload, restore e log.</text>
+    <text class="t-note" x="320" y="520">atualizar.sh: backup → compactar → enviar (flock: 1 por vez).</text>
+    <text class="t-note" x="320" y="540">Falha parcial de download não impede compactação/envio.</text>
+    <text class="t-note" x="620" y="520">Rotina E1: comando e estado próprios,</text>
+    <text class="t-note" x="620" y="540">fora do atualizar.sh e do PyInstaller.</text>
+    <text class="t-note" x="90"  y="600">Auth: ADC ou Service Account; senha FTP/JSON/ADC cifrada.</text>
+    <text class="t-note" x="90"  y="620">Chave Fernet .agebackup-ftp.key (0600); fallback plain: legado.</text>
+    <text class="t-note" x="480" y="600">Só a retenção apaga; cópia nunca remove arquivos locais.</text>
+    <text class="t-note" x="480" y="620">Padrões: retry 3 · logs 7 · compactar 0/7 · envio 7 · rotina 4/14/8.</text>
+    <text class="t-note" x="90"  y="640">Compactação protege o full mais recente e o arquivo recém-criado.</text>
+  </g>
+
+  <!-- Configuração -->
+  <g class="box-store">
+    <rect x="60" y="690" width="300" height="140" rx="10"/>
+    <text class="t-store" x="72" y="716">agebackup.json</text>
+    <text class="t-storebody" x="72" y="740">junto à app · migra config.json (atômico 0600)</text>
+    <text class="t-storebody" x="72" y="762">backup.destination · folder_id · escopos</text>
+    <text class="t-storebody" x="72" y="784">logs · retry · compactacao · envio</text>
+    <text class="t-storebody" x="72" y="806">ftp (senha cifrada) · rotina (destinos)</text>
+  </g>
+
+  <!-- Estado da rotina -->
+  <g class="box-store">
+    <rect x="1060" y="690" width="380" height="140" rx="10"/>
+    <text class="t-store" x="1076" y="716">Estado da rotina (na fonte)</text>
+    <text class="t-storebody" x="1076" y="740">.agebackup-rotina/estado-&lt;nome&gt;.json</text>
+    <text class="t-storebody" x="1076" y="762">último run · run-id · último full · âncora</text>
+    <text class="t-storebody" x="1076" y="784">reconstruído do disco se ausente/inválido</text>
+    <text class="t-storebody" x="1076" y="806">fora dos snapshots · nomes duplicados recusados</text>
+  </g>
+
+  <!-- Tier-1 -->
+  <g class="box-store">
+    <rect x="60" y="860" width="660" height="230" rx="10" stroke-width="2"/>
+    <text class="t-store" x="80" y="888">Tier-1 — pasta de destino (espelho do Drive)</text>
+    <text class="t-storebody" x="80" y="916">· árvore espelhada; conflito ganha sufixo, nunca sobrescreve</text>
+    <text class="t-storebody" x="80" y="940">· .agebackup-manifest.json — id do Drive → caminho, tamanho, mtime</text>
+    <text class="t-storebody" x="80" y="964">· .agebackup-removidos.log — remoções classificadas (órfão vs sem acesso)</text>
+    <text class="t-storebody" x="80" y="988">· logs/ — .log/.log.gz · retém 7</text>
+    <text class="t-storebody" x="80" y="1012">· pendentes grandes: original editável reconstruído (aba Restore)</text>
+    <text class="t-storebody" x="80" y="1040">· .tmp parcial fica de fora só quando o arquivo final existe ao lado</text>
+    <text class="t-storebody" x="80" y="1064">· é a fonte da rotina; nada aqui é apagado durante a cópia</text>
+  </g>
+
+  <!-- Compactação -->
+  <g class="box-store">
+    <rect x="790" y="860" width="230" height="108" rx="10"/>
+    <text class="t-store" x="802" y="886">Compactação (.tar.gz)</text>
+    <text class="t-storebody" x="802" y="910">full a cada N dias do último full</text>
+    <text class="t-storebody" x="802" y="930">incremental depois · --manter N</text>
+    <text class="t-storebody" x="802" y="948">ordem por AAAAMMDD-HHMM no nome</text>
+    <text class="t-storebody" x="802" y="966">protege full recente + recém-criado</text>
+  </g>
+
+  <!-- FTP -->
+  <g class="box-external">
+    <rect x="790" y="985" width="230" height="100" rx="10" stroke-width="1.6"/>
+    <text class="t-ext" x="802" y="1011" font-size="13">FTP/FTPS (host externo)</text>
+    <text class="t-storebody" x="802" y="1035">FTP_TLS + prot_p() · /YYYY/MM/</text>
+    <text class="t-storebody" x="802" y="1055">SIZE/SHA-256 opcional · retém N</text>
+    <text class="t-storebody" x="802" y="1075">canal cifrado · cert. não validado</text>
+  </g>
+
+  <!-- Tier-2 / rotina -->
+  <g class="box-store">
+    <rect x="1060" y="860" width="380" height="230" rx="10"/>
+    <text class="t-store" x="1076" y="888">Tier-2 — rotina (regra 3-2-1)</text>
+    <text class="t-storebody" x="1076" y="916">outro disco ou unidade de rede já montada</text>
+    <text class="t-storebody" x="1076" y="940">run: AAAA-MM-DDTHHMMSS-full|inc|dif[-N]</text>
+    <text class="t-storebody" x="1076" y="964">full = cópia independente · inc = último run</text>
+    <text class="t-storebody" x="1076" y="988">dif = último full (sem full → full)</text>
+    <text class="t-storebody" x="1076" y="1012">árvore completa; inalterados viram hardlink</text>
+    <text class="t-storebody" x="1076" y="1036">destino → destino (nunca fonte → destino)</text>
+    <text class="t-storebody" x="1076" y="1060">.tmp promovido · retenção 4/14/8 (0 = todos)</text>
+  </g>
+
+  <!-- ============ FLUXOS ============ -->
+  <g class="flow f-gray" data-t="0.3" data-step="1" data-status="1 · agebackup.json → aplicação: destino, escopo, retries, retenções">
+    <path class="wire" d="M 210 690 L 210 650" pathLength="1" marker-end="url(#m-gray)"/>
+    <path class="pkt"  d="M 210 690 L 210 650" pathLength="1"/>
+    <text class="lbl lbl-gray" x="220" y="674">1 · configuração: destino, escopo, retries, retenções</text>
+  </g>
+
+  <g class="flow f-blue" data-t="1.8" data-step="2" data-status="2 · Google Drive → aplicação: files.list paginado (id, mtime, mime, tamanho)">
+    <path class="wire" d="M 600 120 L 445 230" pathLength="1" marker-end="url(#m-blue)"/>
+    <path class="pkt"  d="M 600 120 L 445 230" pathLength="1"/>
+    <text class="lbl lbl-blue" x="612" y="160">2 · files.list — paginado · supportsAllDrives</text>
+  </g>
+
+  <g class="flow f-green" data-t="3.2" data-step="3" data-status="3a · Drive → tier-1: files.get_media grava blocos direto no disco">
+    <path class="wire" d="M 385 650 L 385 860" pathLength="1" marker-end="url(#m-green)"/>
+    <path class="pkt"  d="M 385 650 L 385 860" pathLength="1"/>
+    <text class="lbl lbl-green" x="393" y="680">3a · get_media → blocos no disco</text>
+  </g>
+  <g class="flow f-green" data-t="3.7" data-step="3" data-status="3b · Drive → tier-1: files.export converte Docs/Sheets/Slides">
+    <path class="wire" d="M 435 650 L 435 860" pathLength="1" marker-end="url(#m-green)"/>
+    <path class="pkt"  d="M 435 650 L 435 860" pathLength="1"/>
+    <text class="lbl lbl-green" x="443" y="710">3b · export → .docx/.xlsx/.pptx</text>
+  </g>
+  <g class="flow f-yellow" data-t="4.2" data-step="3" data-status="3c · Drive → tier-1: files.download (LRO) para nativos acima de 10 MB">
+    <path class="wire" d="M 485 650 L 485 860" pathLength="1" marker-end="url(#m-yellow)"/>
+    <path class="pkt"  d="M 485 650 L 485 860" pathLength="1"/>
+    <text class="lbl lbl-yellow" x="493" y="740">3c · download LRO (&gt; 10 MB)</text>
+  </g>
+
+  <g class="flow f-green" data-t="6.0" data-step="4" data-status="4 · manifesto ⇄ aplicação: compara o delta e atualiza; segue renomeações sem sobrescrever">
+    <path class="wire" d="M 535 650 L 535 860" pathLength="1" marker-end="url(#m-green)" marker-start="url(#m-green)"/>
+    <path class="pkt"  d="M 535 650 L 535 860" pathLength="1"/>
+    <text class="lbl lbl-green" x="543" y="770">4 · manifesto ⇄ delta</text>
+  </g>
+
+  <g class="flow f-red" data-t="7.5" data-step="5" data-status="5 · aplicação → tier-1: falhas.log registra o que persistiu após os retries">
+    <path class="wire" d="M 585 650 L 585 860" pathLength="1" marker-end="url(#m-red)"/>
+    <path class="pkt"  d="M 585 650 L 585 860" pathLength="1"/>
+    <text class="lbl lbl-red" x="593" y="800">5 · falhas.log (retry esgotado)</text>
+  </g>
+
+  <g class="flow f-gray" data-t="9.0" data-step="6" data-status="6 · aplicação → tier-1: logs/ fecha a execução em .log.gz e retém 7">
+    <path class="wire" d="M 635 650 L 635 860" pathLength="1" marker-end="url(#m-gray)"/>
+    <path class="pkt"  d="M 635 650 L 635 860" pathLength="1"/>
+    <text class="lbl lbl-gray" x="643" y="830">6 · logs → .log.gz (retém 7)</text>
+  </g>
+
+  <g class="flow f-green" data-t="10.5" data-step="7" data-status="7 · tier-1 → compactação: .tar.gz datado, full a cada N dias desde o último full">
+    <path class="wire" d="M 720 900 L 790 900" pathLength="1" marker-end="url(#m-green)"/>
+    <path class="pkt"  d="M 720 900 L 790 900" pathLength="1"/>
+    <text class="lbl lbl-green" x="755" y="888" text-anchor="middle">7 · .tar.gz</text>
+  </g>
+
+  <g class="flow f-blue" data-t="12.0" data-step="8" data-status="8 · compactação → FTP/FTPS: envio para /YYYY/MM, confere SIZE/SHA-256 e retém N remotos (certificado não validado)">
+    <path class="wire" d="M 905 968 L 905 985" pathLength="1" marker-end="url(#m-blue)"/>
+    <path class="pkt"  d="M 905 968 L 905 985" pathLength="1"/>
+    <text class="lbl lbl-blue" x="915" y="980">8 · FTPS → /YYYY/MM/</text>
+  </g>
+
+  <g class="flow f-gray" data-t="13.5" data-step="9" data-status="9 · aplicação ⇄ estado da rotina: lê/grava âncora e run-id; reconstrói se corromper">
+    <path class="wire" d="M 900 650 L 1150 690" pathLength="1" marker-end="url(#m-gray)" marker-start="url(#m-gray)"/>
+    <path class="pkt"  d="M 900 650 L 1150 690" pathLength="1"/>
+    <text class="lbl lbl-gray" x="980" y="678">9 · estado: âncora/run-id (lê e grava)</text>
+  </g>
+
+  <g class="flow f-green" data-t="15.0" data-step="10" data-status="10 · tier-1 → tier-2: snapshot completo com hardlinks destino→destino; retenção por tipo">
+    <path class="wire" d="M 720 1020 L 1060 1020" pathLength="1" marker-end="url(#m-green)"/>
+    <path class="pkt"  d="M 720 1020 L 1060 1020" pathLength="1"/>
+    <text class="lbl lbl-green" x="890" y="1006" text-anchor="middle">10 · snapshot (hardlink destino → destino)</text>
+  </g>
+</svg>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var svg = document.getElementById("d");
+  var statusEl = document.getElementById("status");
+  var flows = Array.prototype.slice.call(svg.querySelectorAll(".flow"))
+    .sort(function (a, b) { return (+a.dataset.t) - (+b.dataset.t); });
+  var chipsEl = document.getElementById("chips");
+  var timers = [];
+  var STEP_NAMES = {
+    1: "config", 2: "listar", 3: "baixar", 4: "manifesto", 5: "falhas",
+    6: "logs", 7: "compactar", 8: "FTPS", 9: "estado", 10: "3-2-1"
+  };
+
+  function later(fn, ms) { timers.push(setTimeout(fn, ms)); }
+  function clearTimers() { timers.forEach(clearTimeout); timers = []; }
+  function markChips(on) {
+    Array.prototype.forEach.call(chipsEl.querySelectorAll("button"), function (b) {
+      b.classList.toggle("step-on", on && b.dataset.step === on);
+    });
+  }
+  function reset() {
+    clearTimers();
+    flows.forEach(function (f) { f.classList.remove("on"); });
+    markChips(0);
+  }
+  function activate(f, ms) {
+    later(function () {
+      f.classList.add("on");
+      statusEl.textContent = f.dataset.status;
+      markChips(f.dataset.step);
+    }, ms);
+  }
+  function playAll() {
+    reset();
+    svg.classList.remove("static");
+    syncStaticBtn();
+    statusEl.textContent = "reproduzindo o ciclo completo (~16 s)…";
+    flows.forEach(function (f) { activate(f, +f.dataset.t * 1000); });
+  }
+  function playStep(n) {
+    reset();
+    svg.classList.remove("static");
+    syncStaticBtn();
+    flows.filter(function (f) { return f.dataset.step === n; }).forEach(function (f) {
+      f.classList.add("on");
+      statusEl.textContent = f.dataset.status;
+    });
+    markChips(n);
+  }
+  function syncStaticBtn() {
+    btnStatic.textContent = svg.classList.contains("static") ? "Ver animado" : "Ver estático";
+  }
+
+  var frag = document.createDocumentFragment();
+  Object.keys(STEP_NAMES).forEach(function (n) {
+    var b = document.createElement("button");
+    b.className = "chip";
+    b.dataset.step = n;
+    b.textContent = n + " " + STEP_NAMES[n];
+    b.title = "Animar o passo " + n;
+    b.addEventListener("click", function () { playStep(n); });
+    frag.appendChild(b);
+    frag.appendChild(document.createTextNode(" "));
+  });
+  chipsEl.appendChild(frag);
+
+  var btnPlay = document.getElementById("btnPlay");
+  var btnReset = document.getElementById("btnReset");
+  var btnStatic = document.getElementById("btnStatic");
+  btnPlay.addEventListener("click", playAll);
+  btnReset.addEventListener("click", function () {
+    reset();
+    statusEl.textContent = "reiniciado — ▶ para reproduzir ou clique num passo";
+  });
+  btnStatic.addEventListener("click", function () {
+    svg.classList.toggle("static");
+    syncStaticBtn();
+  });
+
+  statusEl.textContent = "pronto — ▶ para ver o ciclo completo (~16 s)";
+  setTimeout(playAll, 600);
+})();
+</script>
+</body>
+</html>
