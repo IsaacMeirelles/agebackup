@@ -1,5 +1,7 @@
 """agebackup — backup do Google Drive."""
 
+__version__ = "0.1.0"
+
 from agebackup import compactacao, config, falhas, reconstruir, rotacao
 from agebackup.backup import FileEntry, Stats, executar_backup, listar_arquivos
 from agebackup.config import AccountConfig, BackupConfig, Config, ConfigError
