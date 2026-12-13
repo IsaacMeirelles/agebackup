@@ -42,7 +42,7 @@ Ambiente separado para compilar e validar o código antes de promover:
 | Configuração | `~/agebackup-teste/agebackup.json` — sem credenciais reais |
 | Destino | `~/agebackup-teste/dados` |
 | Logs | `~/agebackup-teste/dados/logs` (dentro do destino, como o app exige) |
-| Binários | `~/agebackup-teste/` (5 executáveis PyInstaller, junto da config) |
+| Binários | `~/agebackup-teste/` (6 executáveis PyInstaller, junto da config) |
 | Hashes | `~/agebackup-teste/SHA256SUMS` |
 | Build | `~/agebackup-teste/BUILD.md` (commit, data e comando) |
 
@@ -67,7 +67,7 @@ A promoção é manual e passa pelo ambiente de teste:
 1. Compilar a referência desejada em `~/agebackup-teste` e validar
    (`sha256sum -c SHA256SUMS`, `--help`, `agebackup-setup --status`).
 2. Guardar os binários atuais em `~/agebackup-producao/.anterior-<ref>/`.
-3. Copiar os 5 binários de `~/agebackup-teste` para `~/agebackup-producao`,
+3. Copiar os 6 binários de `~/agebackup-teste` para `~/agebackup-producao`,
    **sem** tocar em `agebackup.json`, `.agebackup-ftp.key` nem `atualizar.sh`.
 4. Conferir os hashes e repetir `agebackup-setup --status` na produção.
 

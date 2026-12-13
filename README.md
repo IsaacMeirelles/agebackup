@@ -78,7 +78,7 @@ uv sync
 
 As versões publicadas ficam em
 [github.com/IsaacMeirelles/agebackup/releases](https://github.com/IsaacMeirelles/agebackup/releases).
-Cada release inclui os cinco executáveis para **Linux x86_64**, um pacote
+Cada release inclui os seis executáveis para **Linux x86_64**, um pacote
 `.tar.gz` com a documentação e os arquivos `SHA256SUMS`/`.sha256`.
 
 Os binários são compilados no Ubuntu mais recente do GitHub Actions. Para outra
@@ -106,6 +106,7 @@ Parâmetros úteis de `agebackup-backup`:
 | `--reconstruir-grandes` | Baixa o original/editável dos grandes já em PDF |
 | `--logs` | Mostra os logs e a política de rotação |
 | `--check` | Confere o backup local contra o manifesto (offline, sem API) |
+| `--version` | Mostra a versão e sai |
 | `-h`, `--help` | Mostra a ajuda |
 
 Parâmetros úteis de `agebackup-compactar`:
@@ -130,9 +131,12 @@ Parâmetros úteis de `agebackup-rotina`:
 | `--incremental` | Só o que mudou desde o último snapshot (padrão) |
 | `--full` | Cópia completa e independente (padrão no primeiro run) |
 | `--diferencial` | Só o que mudou desde o último `full` |
-| `--destino NOME` | Executa apenas o destino com esse apelido |
+| `--destino NOME` | Executa apenas o destino com esse apelido (também filtra `--status` e `--check`) |
 | `--status` | Lista os snapshots existentes em cada destino |
+| `--check` | Confere os snapshots contra o manifesto embutido (offline) |
+| `--run ID` | Com `--check` e `--destino`, confere um snapshot específico |
 | `--dry-run` | Simula, sem gravar nada |
+| `--version` | Mostra a versão e sai |
 | `-h`, `--help` | Mostra a ajuda |
 
 Os destinos e a retenção ficam na chave `rotina` do `agebackup.json`
@@ -155,7 +159,7 @@ Para rodar **sem Python instalado**, o projeto gera binários únicos com o
 
 ```bash
 ./packaging/build.sh
-# dist/agebackup-gui   dist/agebackup-backup   dist/agebackup-setup   dist/agebackup-compactar   dist/agebackup-enviar
+# dist/agebackup-gui   dist/agebackup-backup   dist/agebackup-setup   dist/agebackup-compactar   dist/agebackup-enviar   dist/agebackup-rotina
 ```
 
 Cada binário embute o interpretador, as dependências e os dados necessários
@@ -187,7 +191,7 @@ destino/
 ## Desenvolvimento
 
 ```bash
-uv run python -m pytest   # 496 testes (nenhum chama a API real)
+uv run python -m pytest   # 571 testes (nenhum chama a API real)
 uv run black .            # formatação
 uv run ruff check .       # lint
 ./packaging/build.sh      # executáveis autônomos (ver packaging/README.md)
@@ -198,16 +202,16 @@ de rede nos testes.
 
 ## Roadmap
 
-> **Fases B e E1 concluídas.** A tabela abaixo lista o que está pronto e o que
-> falta — os itens marcados como pendentes **não existem** no código atual.
+> **Fases A, B, E1 e E3 concluídas.** A tabela abaixo lista o que está pronto e
+> o que falta — os itens marcados como pendentes **não existem** no código atual.
 
 | Fase | O que traz |
 | --- | --- |
+| ~~**A**~~ | **Concluída:** CLIs com `argparse` (flag inválida vira erro de uso, em vez de cair no fluxo do backup; `--version` nos cinco comandos) + CI no GitHub Actions (ruff, black, pytest) |
 | ~~**B**~~ | **Concluída:** detecção de renomeações/movimentações via manifesto (sem cópia órfã no nome antigo) + `--check` — verificação offline de integridade |
 | ~~**E1**~~ | **Concluída:** `agebackup-rotina` — snapshots full/incremental/diferencial com hardlinks para destinos locais ou unidades de rede montadas, retenção por tipo e estado na fonte |
+| ~~**E3**~~ | **Concluída:** `agebackup-rotina --check` — confere um snapshot contra o manifesto que ele mesmo carrega, offline, com filtro por `--destino` e `--run` |
 | **E2** | Rotina para destinos FTP/FTPS (mesma semântica da E1, sem hardlink remoto) |
-| **E3** | `agebackup-rotina --check`: confere um snapshot contra a fonte/manifesto |
-| **A** | CLI com `argparse` (flag inválida vira erro, em vez de cair no fluxo do backup; `--version`) + CI no GitHub Actions (ruff, black, pytest) |
 | **C** | Downloads paralelos com `--workers` (padrão 4) e progresso/ETA por arquivo |
 | **D** | Suíte opt-in contra a API real (`pytest -m real`, com credenciais) |
 

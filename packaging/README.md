@@ -21,6 +21,7 @@ Saída (em `dist/`, que é *gitignored*):
 | `dist/agebackup-setup` | `uv run agebackup-setup` |
 | `dist/agebackup-compactar` | `uv run agebackup-compactar` |
 | `dist/agebackup-enviar` | `uv run agebackup-enviar` |
+| `dist/agebackup-rotina` | `uv run agebackup-rotina` |
 
 Os intermediários ficam em `build/pyinstaller/` (`build/` também é *gitignored*)
 e podem ser apagados a qualquer momento.
@@ -28,18 +29,19 @@ e podem ser apagados a qualquer momento.
 Requisito único: `uv` no `PATH`. O PyInstaller faz parte do grupo de dependências
 de desenvolvimento (`pyproject.toml`), então não é preciso ativar nada à mão.
 
-## Por que cinco binários
+## Por que seis binários
 
-O projeto declara cinco comandos reais — `agebackup-gui`, `agebackup-backup`,
-`agebackup-setup`, `agebackup-compactar` e `agebackup-enviar` — e cada um vira
-um executável. O entry point `agebackup` é apenas um *placeholder* que imprime
-uma saudação; por isso **não** é empacotado.
+O projeto declara seis comandos reais — `agebackup-gui`, `agebackup-backup`,
+`agebackup-setup`, `agebackup-compactar`, `agebackup-enviar` e
+`agebackup-rotina` — e cada um vira um executável. O entry point `agebackup` é
+apenas um *placeholder* que imprime uma saudação; por isso **não** é empacotado.
 
 ## O que é embutido além do código
 
 O PyInstaller encontra sozinho os módulos importados, mas não os *arquivos de
 dados*. Os specs (`agebackup-gui.spec`, `agebackup-backup.spec`,
-`agebackup-setup.spec`, `agebackup-compactar.spec` e `agebackup-enviar.spec`)
+`agebackup-setup.spec`, `agebackup-compactar.spec`, `agebackup-enviar.spec` e
+`agebackup-rotina.spec`)
 acrescentam:
 
 | Item | Por quê |
@@ -57,7 +59,7 @@ corromper bibliotecas nativas.
 
 | Arquivo | Papel |
 | --- | --- |
-| `build.sh` | constrói os cinco executáveis |
+| `build.sh` | constrói os seis executáveis |
 | `agebackup-gui.spec` | spec do PyInstaller (janela única) |
 | `agebackup-backup.spec` | spec do PyInstaller (backup) |
 | `agebackup-setup.spec` | spec do PyInstaller (setup) |
@@ -68,6 +70,8 @@ corromper bibliotecas nativas.
 | `entry_compactar.py` | script de entrada congelado (compactação) |
 | `agebackup-enviar.spec` | spec do PyInstaller (envio FTP) |
 | `entry_enviar.py` | script de entrada congelado (envio FTP) |
+| `agebackup-rotina.spec` | spec do PyInstaller (rotina) |
+| `entry_rotina.py` | script de entrada congelado (rotina) |
 
 Os specs resolvem os caminhos via `SPECPATH`, então o build funciona de qualquer
 diretório de trabalho.

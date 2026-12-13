@@ -1282,14 +1282,24 @@ uv run agebackup-rotina --full           # cópia completa
 uv run agebackup-rotina --diferencial    # desde o último full
 uv run agebackup-rotina --destino nas    # só um destino
 uv run agebackup-rotina --status         # snapshots existentes
+uv run agebackup-rotina --check          # confere os snapshots (offline)
+uv run agebackup-rotina --check --destino nas --run ID   # um snapshot específico
+uv run agebackup-rotina --version        # mostra a versão
 ```
 
 O `--dry-run` mostra quantos arquivos seriam copiados e ligados (e quanto seria
 copiado) e quantos snapshots a retenção removeria, sem gravar nada.
 
+O `--check` é somente leitura e não usa a rede: confere o snapshot mais recente
+de cada destino ativo contra o manifesto que ele mesmo carrega. Com
+`--destino NOME` (que também filtra o `--status`), restringe a um destino; com
+`--run ID`, confere um snapshot específico e exige `--check` e `--destino`.
+Snapshot sem manifesto, arquivo faltando ou tamanho divergente saem com `1`.
+
 O código de saída é `0` quando tudo deu certo e `1` se um destino estava
 inacessível, sem permissão de escrita ou se a cópia de algum arquivo falhou
-(os outros destinos continuam). Flags de tipo são mutuamente exclusivas.
+(os outros destinos continuam). Flags de tipo são mutuamente exclusivas, e uma
+flag desconhecida vira erro de uso (código `2`).
 
 ### Restaurar
 
@@ -1479,7 +1489,7 @@ Seja claro sobre o que **não** funciona:
 
 ### Sobre a última limitação
 
-Isto é importante: o código está coberto por **496 testes** que rodam contra um
+Isto é importante: o código está coberto por **571 testes** que rodam contra um
 servidor HTTP local emulado, reproduzindo o comportamento da API. O caminho
 real já foi exercitado manualmente (leitura somente, com uma Service Account),
 mas não é coberto pela suíte automatizada.
@@ -1497,7 +1507,7 @@ e `uv` na máquina de destino:
 
 ```bash
 ./packaging/build.sh
-# dist/agebackup-gui   dist/agebackup-backup   dist/agebackup-setup   dist/agebackup-compactar   dist/agebackup-enviar
+# dist/agebackup-gui   dist/agebackup-backup   dist/agebackup-setup   dist/agebackup-compactar   dist/agebackup-enviar   dist/agebackup-rotina
 ```
 
 | Aspecto | Detalhe |
@@ -1536,7 +1546,7 @@ servidor (pré-requisitos, permissões, Service Account, FTP e `systemd`), veja
 │   ├── setup.py       # tela de configuração
 │   └── verificacao.py # verificação offline de integridade (--check)
 ├── packaging/         # executável autônomo (PyInstaller)
-├── tests/             # 496 testes
+├── tests/             # 571 testes
 ├── USERGUIDE.md        # guia do usuário
 └── .opencode/skills/  # documentação de referência da API
 ```

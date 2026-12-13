@@ -1245,7 +1245,16 @@ uv run agebackup-rotina --full           # cópia completa
 uv run agebackup-rotina --diferencial    # desde o último full
 uv run agebackup-rotina --destino nas    # só um destino
 uv run agebackup-rotina --status         # snapshots existentes
+uv run agebackup-rotina --status --destino nas   # só um destino no status
+uv run agebackup-rotina --check          # confere os snapshots (offline)
+uv run agebackup-rotina --check --destino nas --run ID   # um snapshot específico
+uv run agebackup-rotina --version        # mostra a versão
 ```
+
+O `--check` é somente leitura e não usa a rede: pega o snapshot mais recente de
+cada destino ativo (ou o `--run ID`, que exige `--destino`) e compara os
+arquivos com o manifesto embutido no próprio snapshot. `--destino` também
+filtra `--status` e `--check`.
 
 Cada execução cria uma pasta `AAAA-MM-DDTHHMMSS-<tipo>` no destino
 (`...-full`, `...-inc`, `...-dif`). O snapshot só aparece com esse nome quando
@@ -1502,6 +1511,7 @@ uv run agebackup-compactar --dry-run # simular, sem gravar
 uv run agebackup-rotina              # copiar para o segundo destino (incremental)
 uv run agebackup-rotina --full       # cópia completa
 uv run agebackup-rotina --status     # snapshots existentes
+uv run agebackup-rotina --check      # conferir os snapshots (offline)
 uv run agebackup-rotina --dry-run    # simular, sem gravar
 ```
 

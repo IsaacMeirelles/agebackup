@@ -26,6 +26,7 @@ Os binários ficam em `dist/`, na máquina onde o projeto foi compilado:
 | `agebackup-backup` | baixa o Google Drive | Sim |
 | `agebackup-compactar` | gera o `.tar.gz` | Se usa compactação |
 | `agebackup-enviar` | envia para FTP/FTPS | Se usa envio |
+| `agebackup-rotina` | copia para um segundo destino (snapshots) | Se usa a rotina |
 | `agebackup-gui` | janela única | Só se o servidor tiver interface gráfica ou acesso X11 |
 
 Além dos binários, leve estes arquivos **quando estiver migrando uma instalação
@@ -286,7 +287,7 @@ Na máquina de origem, gere (ou confira) os executáveis:
 cd ~/projetos/agebackup
 ./packaging/build.sh
 ls -lh dist/agebackup-gui dist/agebackup-backup dist/agebackup-setup \
-       dist/agebackup-compactar dist/agebackup-enviar
+       dist/agebackup-compactar dist/agebackup-enviar dist/agebackup-rotina
 ```
 
 Confira o tipo e os hashes:
@@ -294,7 +295,8 @@ Confira o tipo e os hashes:
 ```sh
 file dist/agebackup-backup
 sha256sum dist/agebackup-setup dist/agebackup-backup \
-          dist/agebackup-compactar dist/agebackup-enviar
+          dist/agebackup-compactar dist/agebackup-enviar \
+          dist/agebackup-rotina
 ```
 
 Copie para o servidor (ajuste `usuario@servidor`):
@@ -304,6 +306,7 @@ scp dist/agebackup-setup \
     dist/agebackup-backup \
     dist/agebackup-compactar \
     dist/agebackup-enviar \
+    dist/agebackup-rotina \
     usuario@servidor:/tmp/
 
 # somente se for usar a interface gráfica no servidor
@@ -318,6 +321,7 @@ sudo install -o agebackup -g agebackup -m 755 \
   /tmp/agebackup-backup \
   /tmp/agebackup-compactar \
   /tmp/agebackup-enviar \
+  /tmp/agebackup-rotina \
   /opt/agebackup/
 
 # opcional
@@ -325,7 +329,8 @@ sudo install -o agebackup -g agebackup -m 755 \
   /tmp/agebackup-gui /opt/agebackup/
 
 rm -f /tmp/agebackup-setup /tmp/agebackup-backup \
-      /tmp/agebackup-compactar /tmp/agebackup-enviar /tmp/agebackup-gui
+      /tmp/agebackup-compactar /tmp/agebackup-enviar /tmp/agebackup-rotina \
+      /tmp/agebackup-gui
 ```
 
 Confira os hashes no destino contra os da origem:
@@ -773,6 +778,7 @@ Não é necessário instalar a GUI. Use os comandos de linha:
 /opt/agebackup/agebackup-backup
 /opt/agebackup/agebackup-compactar
 /opt/agebackup/agebackup-enviar
+/opt/agebackup/agebackup-rotina
 ```
 
 A restauração interativa é a função mais difícil de substituir no CLI. Em
@@ -869,6 +875,7 @@ Se o arquivo estiver no FTP, baixe-o antes com seu cliente preferido
    sudo install -o agebackup -g agebackup -m 755 \
      /tmp/agebackup-setup /tmp/agebackup-backup \
      /tmp/agebackup-compactar /tmp/agebackup-enviar \
+     /tmp/agebackup-rotina \
      /opt/agebackup/
    ```
 
