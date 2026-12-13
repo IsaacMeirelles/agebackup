@@ -44,12 +44,13 @@ jobs:
           rm -rf "$staging"
           mkdir -p "$staging"
           cp dist/agebackup-gui dist/agebackup-backup dist/agebackup-setup \
-             dist/agebackup-compactar dist/agebackup-enviar "$staging/"
+             dist/agebackup-compactar dist/agebackup-enviar \
+             dist/agebackup-rotina "$staging/"
           cp README.md USERGUIDE.md DEPLOY.md REQUISITOS.md "$staging/"
           (
             cd "$staging"
             sha256sum agebackup-gui agebackup-backup agebackup-setup \
-              agebackup-compactar agebackup-enviar > SHA256SUMS
+              agebackup-compactar agebackup-enviar agebackup-rotina > SHA256SUMS
           )
           tar -C dist -czf "dist/agebackup-${versao}-linux-x86_64.tar.gz" \
             "agebackup-${versao}-linux-x86_64"
@@ -71,5 +72,6 @@ jobs:
             dist/agebackup-setup
             dist/agebackup-compactar
             dist/agebackup-enviar
+            dist/agebackup-rotina
             dist/agebackup-*-linux-x86_64.tar.gz
             dist/agebackup-*-linux-x86_64.tar.gz.sha256

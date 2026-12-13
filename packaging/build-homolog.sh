@@ -28,6 +28,7 @@ binarios=(
     agebackup-setup
     agebackup-compactar
     agebackup-enviar
+    agebackup-rotina
 )
 
 echo ">> Homologacao: ref=$ref commit=$commit destino=$destino"
