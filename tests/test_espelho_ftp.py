@@ -23,6 +23,8 @@ class _Servidor:
         pastas: set[str] | None = None,
         mlst: bool = True,
         perder_bytes: int = 0,
+        perder_em: str = "",
+        falhar_rnto: bool = False,
     ):
         self.arquivos = dict(arquivos or {})
         self.pastas = {"/"}
@@ -38,7 +40,9 @@ class _Servidor:
         self.conexoes = 0
         self.recusar_rnto = 0
         self.falhar_dele = False
+        self.falhar_rnto = falhar_rnto
         self.perder_bytes = perder_bytes
+        self.perder_em = perder_em
 
     def _abs(self, nome: str) -> str:
         return (
@@ -141,6 +145,8 @@ class _Servidor:
         self.comandos.append(f"RNTO {destino}")
         orig = self._abs(origem)
         dst = self._abs(destino)
+        if self.falhar_rnto:
+            raise ftplib.error_perm("550 renomeio recusado")
         if orig not in self.arquivos:
             raise ftplib.error_perm("550 arquivo ausente")
         if dst in self.arquivos and self.recusar_rnto > 0:
@@ -155,7 +161,8 @@ class _Servidor:
         while dados := fonte.read(blocksize):
             partes.append(dados)
         conteudo = b"".join(partes)
-        if self.perder_bytes:
+        sufixo = f"{self.perder_em}{espelho_ftp.NOME_TEMPORARIO}"
+        if self.perder_bytes and (not self.perder_em or nome.endswith(sufixo)):
             conteudo = conteudo[: -self.perder_bytes]
         alvo = self._abs(nome)
         pai = posixpath.dirname(alvo)
@@ -459,3 +466,98 @@ def test_nome_remoto_invalido_e_ignorado_e_nao_apagado():
         {"a.txt": (1, 0)}, [], {"../fora.txt": 1}, set(), False
     )
     assert plano.apagar == []
+
+
+class TestRemocoes:
+    def test_apaga_remotos_ausentes_e_poda_pastas(self, tmp_path, monkeypatch):
+        dados = _fonte(tmp_path, {"a.txt": b"a"})
+        servidor = _conectar(
+            _Servidor({"/r/a.txt": b"a", "/r/antigo/b.txt": b"x"}), monkeypatch
+        )
+
+        resultado = espelho_ftp.sincronizar(tmp_path, dados, "r", _credenciais())
+
+        assert resultado.removidos == 1 and resultado.pastas_removidas >= 1
+        assert set(servidor.arquivos) == {"/r/a.txt"}
+        assert "/r/antigo" not in servidor.pastas
+
+    def test_falha_de_envio_cancela_remocoes(self, tmp_path, monkeypatch):
+        dados = _fonte(tmp_path, {"a.txt": b"a", "b.txt": b"b"})
+        servidor = _conectar(
+            _Servidor({"/r/antigo.txt": b"x"}, perder_bytes=1, perder_em="b.txt"),
+            monkeypatch,
+        )
+
+        resultado = espelho_ftp.sincronizar(tmp_path, dados, "r", _credenciais())
+
+        assert resultado.erro and resultado.removidos == 0
+        assert "/r/antigo.txt" in servidor.arquivos
+        assert "/r/a.txt" in servidor.arquivos
+
+    def test_temporarios_de_runs_anteriores_sao_limpos(self, tmp_path, monkeypatch):
+        dados = _fonte(tmp_path, {"a.txt": b"a"})
+        servidor = _conectar(
+            _Servidor({"/r/a.txt.agebackup.tmp": b"parcial"}), monkeypatch
+        )
+
+        resultado = espelho_ftp.sincronizar(tmp_path, dados, "r", _credenciais())
+
+        assert resultado.temporarios_limpos == 1
+        assert "/r/a.txt.agebackup.tmp" not in servidor.arquivos
+        assert servidor.arquivos["/r/a.txt"] == b"a"
+
+    def test_rnto_sobre_existente_recusado_apaga_e_renomeia(
+        self, tmp_path, monkeypatch
+    ):
+        dados = _fonte(tmp_path, {"a.txt": b"novo"})
+        servidor = _conectar(_Servidor({"/r/a.txt": b"antigo"}), monkeypatch)
+        servidor.recusar_rnto = 1
+
+        resultado = espelho_ftp.sincronizar(tmp_path, dados, "r", _credenciais())
+
+        assert resultado.enviados == 1 and resultado.erro == ""
+        assert servidor.arquivos["/r/a.txt"] == b"novo"
+
+    def test_falha_persistente_no_rename_remove_o_temporario(
+        self, tmp_path, monkeypatch
+    ):
+        dados = _fonte(tmp_path, {"a.txt": b"novo"})
+        servidor = _conectar(
+            _Servidor({"/r/a.txt": b"antigo"}, falhar_rnto=True), monkeypatch
+        )
+
+        resultado = espelho_ftp.sincronizar(tmp_path, dados, "r", _credenciais())
+
+        assert resultado.erro and resultado.removidos == 0
+        assert servidor.arquivos["/r/a.txt"] == b"antigo"
+        assert not any(nome.endswith(".agebackup.tmp") for nome in servidor.arquivos)
+
+    def test_error_perm_ao_apagar_vira_erro_do_destino(self, tmp_path, monkeypatch):
+        dados = _fonte(tmp_path, {"a.txt": b"a"})
+        servidor = _conectar(_Servidor({"/r/antigo.txt": b"x"}), monkeypatch)
+        servidor.falhar_dele = True
+
+        resultado = espelho_ftp.sincronizar(tmp_path, dados, "r", _credenciais())
+
+        assert resultado.erro and resultado.removidos == 0
+
+    def test_remove_nome_com_espaco_e_acento(self, tmp_path, monkeypatch):
+        nome = "nota ção.txt"
+        dados = _fonte(tmp_path, {"outro.txt": b"x"})
+        servidor = _conectar(_Servidor({f"/r/{nome}": b"velho"}), monkeypatch)
+
+        resultado = espelho_ftp.sincronizar(tmp_path, dados, "r", _credenciais())
+
+        assert resultado.removidos == 1
+        assert f"/r/{nome}" not in servidor.arquivos
+
+
+def test_reserva_de_run_anterior_e_limpa(tmp_path, monkeypatch):
+    dados = _fonte(tmp_path, {"a.txt": b"a"})
+    servidor = _conectar(_Servidor({"/r/a.txt.agebackup.old": b"antigo"}), monkeypatch)
+
+    resultado = espelho_ftp.sincronizar(tmp_path, dados, "r", _credenciais())
+
+    assert resultado.erro == "" and resultado.temporarios_limpos == 1
+    assert "/r/a.txt.agebackup.old" not in servidor.arquivos
+    assert servidor.arquivos["/r/a.txt"] == b"a"

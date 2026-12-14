@@ -17,6 +17,7 @@ from pathlib import Path
 from agebackup.ftp import BLOCO, CredenciaisFtp, conectar
 
 NOME_TEMPORARIO = ".agebackup.tmp"
+NOME_RESERVA = ".agebackup.old"
 TENTATIVAS = 3
 RETRY_DELAY = 2.0
 LIMITE_PROGRESSO = 64 * 1024 * 1024
@@ -207,6 +208,8 @@ def _planejar(
             plano.ignorar += 1
 
     for rel in remoto_arquivos:
+        if rel.endswith((NOME_TEMPORARIO, NOME_RESERVA)):
+            continue  # limpeza propria, antes dos envios
         if not _nome_seguro(rel):
             plano.avisos.append(f"nome remoto ignorado: {rel}")
             continue
@@ -255,6 +258,7 @@ def _enviar_arquivo(
     """Sobe para um temporario, confere o tamanho e so entao troca o nome."""
     final = _remoto(raiz, rel)
     temporario = final + NOME_TEMPORARIO
+    reserva = final + NOME_RESERVA
     try:
         with origem.open("rb") as dados:
             ftp.storbinary(f"STOR {temporario}", dados, blocksize=BLOCO)
@@ -266,18 +270,64 @@ def _enviar_arquivo(
         try:
             ftp.rename(temporario, final)
         except ftplib.error_perm:
-            # Alguns servidores recusam RNTO sobre um nome existente.
+            # Servidor recusa sobrescrever: guarda o antigo antes de trocar.
+            # Se a troca falhar, a reserva volta e o alvo antigo permanece.
+            ftp.rename(final, reserva)
             try:
-                ftp.delete(final)
+                ftp.rename(temporario, final)
+            except BaseException:
+                try:
+                    ftp.rename(reserva, final)
+                except ftplib.all_errors:
+                    pass
+                raise
+            try:
+                ftp.delete(reserva)
             except ftplib.all_errors:
                 pass
-            ftp.rename(temporario, final)
     except BaseException:
         try:
             ftp.delete(temporario)
         except ftplib.all_errors:
             pass
         raise
+
+
+def _limpar_temporarios(
+    ftp: ftplib.FTP, raiz: str, remoto_arquivos: dict[str, int]
+) -> int:
+    """Remove restos de envios interrompidos em execucoes anteriores."""
+    limpos = 0
+    for rel in remoto_arquivos:
+        if not rel.endswith((NOME_TEMPORARIO, NOME_RESERVA)):
+            continue
+        try:
+            ftp.delete(_remoto(raiz, rel))
+            limpos += 1
+        except ftplib.error_perm:
+            pass
+    return limpos
+
+
+def _apagar_arquivos(ftp: ftplib.FTP, raiz: str, caminhos: list[str]) -> int:
+    """Apaga os arquivos remotos que nao existem mais na fonte."""
+    apagados = 0
+    for rel in caminhos:
+        ftp.delete(_remoto(raiz, rel))
+        apagados += 1
+    return apagados
+
+
+def _podar_pastas(ftp: ftplib.FTP, raiz: str, pastas: set[str]) -> int:
+    """Remove pastas vazias, da mais funda para a mais rasa."""
+    removidas = 0
+    for rel in sorted(pastas, key=lambda item: (-item.count("/"), item)):
+        try:
+            ftp.rmd(_remoto(raiz, rel))
+            removidas += 1
+        except ftplib.error_perm:
+            pass  # ainda tem conteudo (ou ja foi removida)
+    return removidas
 
 
 def sincronizar(
@@ -326,6 +376,9 @@ def sincronizar(
         if dry_run:
             return resultado
 
+        resultado.temporarios_limpos = sessao.executar(
+            lambda ftp: _limpar_temporarios(ftp, raiz, remoto_arquivos)
+        )
         resultado.ignorados = plano.ignorar
         enviar = dict(plano.enviar)
         bytes_desde_progresso = 0
@@ -346,6 +399,14 @@ def sincronizar(
             ):
                 progresso(resultado.enviados, resultado.bytes)
                 bytes_desde_progresso = 0
+
+        # Só depois de todos os envios: nunca apaga o que ainda nao subiu.
+        resultado.removidos = sessao.executar(
+            lambda ftp: _apagar_arquivos(ftp, raiz, plano.apagar)
+        )
+        resultado.pastas_removidas = sessao.executar(
+            lambda ftp: _podar_pastas(ftp, raiz, plano.podar)
+        )
     except (*ftplib.all_errors, _FalhaEnvio) as erro:
         resultado.erro = str(erro) or type(erro).__name__
     finally:
