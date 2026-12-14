@@ -107,17 +107,27 @@ class _Sessao:
 
 
 def _tem_mlst(ftp: ftplib.FTP) -> bool:
+    feat = getattr(ftp, "feat", None)
+    if feat is None:
+        # Python 3.14 removeu FTP.feat(); a sonda e o proprio MLSD.
+        return hasattr(ftp, "mlsd")
     try:
-        return "MLST" in ftp.feat().upper()
-    except (*ftplib.all_errors, AttributeError):
+        return "MLST" in feat().upper()
+    except AttributeError:
+        # feat() indisponivel (versao antiga/nova): sonda MLSD.
+        return hasattr(ftp, "mlsd")
+    except ftplib.all_errors:
         return False
 
 
 def listar_remoto(ftp: ftplib.FTP, raiz_abs: str) -> tuple[dict[str, int], set[str]]:
     """Lista arquivos (tamanho) e pastas relativos à raiz informada."""
-    try:
-        if _tem_mlst(ftp):
+    if _tem_mlst(ftp):
+        try:
             return _listar_mlsd(ftp, raiz_abs)
+        except ftplib.all_errors:
+            pass  # anunciou MLST mas nao respondeu: tenta o fallback
+    try:
         return _listar_nlst(ftp, raiz_abs)
     except ftplib.all_errors:
         return {}, set()
@@ -150,7 +160,13 @@ def _listar_nlst(ftp: ftplib.FTP, raiz_abs: str) -> tuple[dict[str, int], set[st
     arquivos: dict[str, int] = {}
     pastas: set[str] = set()
     original = ftp.pwd() if hasattr(ftp, "pwd") else "/"
+    try:
+        # SIZE e recusado em modo ASCII por servidores como o Storage Box.
+        ftp.voidcmd("TYPE I")
+    except (*ftplib.all_errors, AttributeError):
+        pass
     ftp.cwd(raiz_abs)
+    absoluta = f"/{raiz_abs.strip('/')}"
 
     def percorrer(rel: str) -> None:
         for nome in ftp.nlst():
@@ -160,7 +176,8 @@ def _listar_nlst(ftp: ftplib.FTP, raiz_abs: str) -> tuple[dict[str, int], set[st
             try:
                 ftp.cwd(nome)
             except ftplib.all_errors:
-                arquivos[filho] = int(ftp.size(nome) or 0)
+                # Caminho absoluto: alguns servidores ignoram o CWD no SIZE.
+                arquivos[filho] = int(ftp.size(f"{absoluta}/{filho}") or 0)
                 continue
             pastas.add(filho)
             try:

@@ -25,6 +25,8 @@ class _Servidor:
         perder_bytes: int = 0,
         perder_em: str = "",
         falhar_rnto: bool = False,
+        sem_feat: bool = False,
+        size_exige_binario: bool = False,
     ):
         self.arquivos = dict(arquivos or {})
         self.pastas = {"/"}
@@ -43,6 +45,9 @@ class _Servidor:
         self.falhar_rnto = falhar_rnto
         self.perder_bytes = perder_bytes
         self.perder_em = perder_em
+        self.sem_feat = sem_feat
+        self.size_exige_binario = size_exige_binario
+        self.binario = False
 
     def _abs(self, nome: str) -> str:
         return (
@@ -52,12 +57,20 @@ class _Servidor:
         )
 
     def feat(self):
+        if self.sem_feat:
+            raise AttributeError("feat removido no Python 3.14")
         self.comandos.append("FEAT")
         return (
             "211-Features:\n MLST Type;Size;\n211 End"
             if self.mlst
             else "211 Features:\n211 End"
         )
+
+    def voidcmd(self, comando: str):
+        self.comandos.append(comando)
+        if comando.strip().upper() == "TYPE I":
+            self.binario = True
+        return "200 ok"
 
     def mlsd(self, caminho: str = ""):
         self.comandos.append(f"MLSD {caminho}")
@@ -107,6 +120,11 @@ class _Servidor:
 
     def size(self, nome: str):
         self.comandos.append(f"SIZE {nome}")
+        if self.size_exige_binario:
+            if not self.binario:
+                raise ftplib.error_perm("550 SIZE not allowed in ASCII mode")
+            if not nome.startswith("/"):
+                raise ftplib.error_perm("550 Couldn't access file")
         alvo = self._abs(nome)
         if alvo not in self.arquivos:
             raise ftplib.error_perm("550 arquivo ausente")
@@ -561,3 +579,33 @@ def test_reserva_de_run_anterior_e_limpa(tmp_path, monkeypatch):
     assert resultado.erro == "" and resultado.temporarios_limpos == 1
     assert "/r/a.txt.agebackup.old" not in servidor.arquivos
     assert servidor.arquivos["/r/a.txt"] == b"a"
+
+
+class TestListagemRealista:
+    def test_sem_feat_usa_mlsd_e_nao_exige_size(self):
+        servidor = _Servidor(
+            {"/r/sub/a.txt": b"a", "/r/b.txt": b"bb"},
+            sem_feat=True,
+            size_exige_binario=True,
+        )
+
+        arquivos, pastas = espelho_ftp.listar_remoto(servidor, "r")
+
+        assert arquivos == {"sub/a.txt": 1, "b.txt": 2}
+        assert pastas == {"sub"}
+        assert any(comando.startswith("MLSD") for comando in servidor.comandos)
+        assert not any(comando.startswith("NLST") for comando in servidor.comandos)
+
+    def test_sem_mlsd_fallback_exige_binario_e_caminho_absoluto(self):
+        servidor = _Servidor(
+            {"/r/sub/a.txt": b"a", "/r/b.txt": b"bb"},
+            mlst=False,
+            size_exige_binario=True,
+        )
+
+        arquivos, pastas = espelho_ftp.listar_remoto(servidor, "r")
+
+        assert arquivos == {"sub/a.txt": 1, "b.txt": 2}
+        assert pastas == {"sub"}
+        assert "TYPE I" in servidor.comandos
+        assert any(comando.startswith("SIZE /r/") for comando in servidor.comandos)
