@@ -11,12 +11,48 @@ from __future__ import annotations
 
 import ftplib
 import time
+from dataclasses import dataclass, field
+from pathlib import Path
 
-from agebackup.ftp import CredenciaisFtp, conectar
+from agebackup.ftp import BLOCO, CredenciaisFtp, conectar
 
 NOME_TEMPORARIO = ".agebackup.tmp"
 TENTATIVAS = 3
 RETRY_DELAY = 2.0
+LIMITE_PROGRESSO = 64 * 1024 * 1024
+
+
+class _FalhaEnvio(Exception):
+    """Validacao do envio falhou; nao e uma falha de rede, nao repete."""
+
+
+@dataclass
+class ResultadoEspelho:
+    """O que a sincronizacao fez (ou faria, em ``dry_run``)."""
+
+    enviados: int = 0
+    bytes: int = 0
+    ignorados: int = 0
+    removidos: int = 0
+    pastas_removidas: int = 0
+    temporarios_limpos: int = 0
+    planejados: int = 0
+    planejados_bytes: int = 0
+    planejados_removidos: int = 0
+    exemplos: list[str] = field(default_factory=list)
+    conflitos: list[str] = field(default_factory=list)
+    erro: str = ""
+
+
+@dataclass
+class _Plano:
+    enviar: list[tuple[str, int]] = field(default_factory=list)
+    ignorar: int = 0
+    apagar: list[str] = field(default_factory=list)
+    podar: set[str] = field(default_factory=set)
+    conflitos: list[str] = field(default_factory=list)
+    avisos: list[str] = field(default_factory=list)
+    bytes: int = 0
 
 
 def validar_caminho(caminho: str) -> str:
@@ -136,3 +172,182 @@ def _listar_nlst(ftp: ftplib.FTP, raiz_abs: str) -> tuple[dict[str, int], set[st
     finally:
         ftp.cwd(original)
     return arquivos, pastas
+
+
+def _nome_seguro(rel: str) -> bool:
+    """Nome relativo da listagem remota sem ``..``, barra inicial ou vazio."""
+    return (
+        bool(rel)
+        and not rel.startswith("/")
+        and all(parte not in {"", ".", ".."} for parte in rel.split("/"))
+    )
+
+
+def _planejar(
+    arquivos: dict[str, tuple[int, int]],
+    pastas,
+    remoto_arquivos: dict[str, int],
+    remoto_pastas: set[str],
+    reenviar_tudo: bool = False,
+) -> _Plano:
+    """Compara a fonte com o que o servidor reportou e decide cada acao."""
+    plano = _Plano()
+    fonte_pastas = set(pastas)
+    fonte_arquivos = set(arquivos)
+
+    for rel, (tamanho, _mtime) in arquivos.items():
+        if rel in remoto_pastas:
+            plano.conflitos.append(rel)
+            continue
+        atual = remoto_arquivos.get(rel)
+        if atual is None or atual != tamanho or reenviar_tudo:
+            plano.enviar.append((rel, tamanho))
+            plano.bytes += tamanho
+        else:
+            plano.ignorar += 1
+
+    for rel in remoto_arquivos:
+        if not _nome_seguro(rel):
+            plano.avisos.append(f"nome remoto ignorado: {rel}")
+            continue
+        if rel in fonte_arquivos:
+            continue
+        if rel in fonte_pastas:
+            plano.conflitos.append(rel)
+            continue
+        plano.apagar.append(rel)
+
+    for rel in remoto_pastas:
+        if not _nome_seguro(rel):
+            plano.avisos.append(f"pasta remota ignorada: {rel}")
+            continue
+        if rel in fonte_pastas:
+            continue
+        if rel in fonte_arquivos:
+            plano.conflitos.append(rel)
+            continue
+        plano.podar.add(rel)
+
+    return plano
+
+
+def _remoto(raiz: str, rel: str) -> str:
+    return f"/{raiz}/{rel}" if rel else f"/{raiz}"
+
+
+def _garantir_arvore(ftp: ftplib.FTP, raiz: str, pastas) -> None:
+    """Cria a raiz e cada nivel das pastas da fonte, da mais rasa a mais funda."""
+    criar = {""}
+    for pasta in pastas:
+        partes = [parte for parte in pasta.split("/") if parte]
+        for indice in range(len(partes) + 1):
+            criar.add("/".join(partes[:indice]))
+    for rel in sorted(criar, key=lambda item: (item.count("/"), item)):
+        try:
+            ftp.mkd(_remoto(raiz, rel))
+        except ftplib.error_perm:
+            pass  # ja existe
+
+
+def _enviar_arquivo(
+    ftp: ftplib.FTP, origem: Path, raiz: str, rel: str, tamanho: int
+) -> None:
+    """Sobe para um temporario, confere o tamanho e so entao troca o nome."""
+    final = _remoto(raiz, rel)
+    temporario = final + NOME_TEMPORARIO
+    try:
+        with origem.open("rb") as dados:
+            ftp.storbinary(f"STOR {temporario}", dados, blocksize=BLOCO)
+        recebido = ftp.size(temporario)
+        if recebido != tamanho:
+            raise _FalhaEnvio(
+                f"{rel}: destino recebeu {recebido} bytes, esperado {tamanho}"
+            )
+        try:
+            ftp.rename(temporario, final)
+        except ftplib.error_perm:
+            # Alguns servidores recusam RNTO sobre um nome existente.
+            try:
+                ftp.delete(final)
+            except ftplib.all_errors:
+                pass
+            ftp.rename(temporario, final)
+    except BaseException:
+        try:
+            ftp.delete(temporario)
+        except ftplib.all_errors:
+            pass
+        raise
+
+
+def sincronizar(
+    fonte: Path,
+    dados,
+    caminho_remoto: str,
+    credenciais: CredenciaisFtp,
+    *,
+    dry_run: bool = False,
+    reenviar_tudo: bool = False,
+    progresso=None,
+) -> ResultadoEspelho:
+    """Espelha a fonte na pasta remota; remocoes so acontecem apos os envios."""
+    resultado = ResultadoEspelho()
+    try:
+        raiz = validar_caminho(caminho_remoto)
+    except ValueError as erro:
+        resultado.erro = str(erro)
+        return resultado
+
+    sessao = _Sessao(credenciais)
+    try:
+        if not dry_run:
+            sessao.executar(lambda ftp: _garantir_arvore(ftp, raiz, dados.pastas))
+        remoto_arquivos, remoto_pastas = sessao.executar(
+            lambda ftp: listar_remoto(ftp, f"/{raiz}")
+        )
+        plano = _planejar(
+            dados.arquivos,
+            dados.pastas,
+            remoto_arquivos,
+            remoto_pastas,
+            reenviar_tudo,
+        )
+        resultado.planejados = len(plano.enviar)
+        resultado.planejados_bytes = plano.bytes
+        resultado.planejados_removidos = len(plano.apagar) + len(plano.podar)
+        resultado.exemplos = [rel for rel, _ in plano.enviar[:10]] + plano.avisos
+        if plano.conflitos:
+            resultado.conflitos = plano.conflitos
+            resultado.erro = "tipos divergentes: " + ", ".join(plano.conflitos[:5])
+            return resultado
+        if not dados.arquivos and remoto_arquivos:
+            resultado.erro = "fonte vazia: espelho nao foi alterado"
+            return resultado
+        if dry_run:
+            return resultado
+
+        resultado.ignorados = plano.ignorar
+        enviar = dict(plano.enviar)
+        bytes_desde_progresso = 0
+        for rel, (tamanho, _mtime) in dados.arquivos.items():
+            if enviar.get(rel) != tamanho:
+                continue
+            sessao.executar(
+                lambda ftp, rel=rel, tamanho=tamanho: _enviar_arquivo(
+                    ftp, Path(fonte) / rel, raiz, rel, tamanho
+                )
+            )
+            resultado.enviados += 1
+            resultado.bytes += tamanho
+            bytes_desde_progresso += tamanho
+            if progresso and (
+                resultado.enviados % 250 == 0
+                or bytes_desde_progresso >= LIMITE_PROGRESSO
+            ):
+                progresso(resultado.enviados, resultado.bytes)
+                bytes_desde_progresso = 0
+    except (*ftplib.all_errors, _FalhaEnvio) as erro:
+        resultado.erro = str(erro) or type(erro).__name__
+    finally:
+        sessao.fechar()
+    return resultado

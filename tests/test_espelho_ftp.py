@@ -5,8 +5,13 @@ import posixpath
 
 import pytest
 
-from agebackup import espelho_ftp
+from agebackup import espelho_ftp, ftp, rotina
 from agebackup.ftp import CredenciaisFtp
+
+
+@pytest.fixture(autouse=True)
+def _sem_espera(monkeypatch):
+    monkeypatch.setattr(espelho_ftp, "RETRY_DELAY", 0)
 
 
 class _Servidor:
@@ -17,6 +22,7 @@ class _Servidor:
         arquivos: dict[str, bytes] | None = None,
         pastas: set[str] | None = None,
         mlst: bool = True,
+        perder_bytes: int = 0,
     ):
         self.arquivos = dict(arquivos or {})
         self.pastas = {"/"}
@@ -30,6 +36,9 @@ class _Servidor:
         self.atual = "/"
         self.comandos: list[str] = []
         self.conexoes = 0
+        self.recusar_rnto = 0
+        self.falhar_dele = False
+        self.perder_bytes = perder_bytes
 
     def _abs(self, nome: str) -> str:
         return (
@@ -110,6 +119,8 @@ class _Servidor:
     def delete(self, nome: str):
         self.comandos.append(f"DELE {nome}")
         alvo = self._abs(nome)
+        if self.falhar_dele:
+            raise ftplib.error_perm("550 permissao negada")
         if alvo not in self.arquivos:
             raise ftplib.error_perm("550 arquivo ausente")
         del self.arquivos[alvo]
@@ -132,6 +143,9 @@ class _Servidor:
         dst = self._abs(destino)
         if orig not in self.arquivos:
             raise ftplib.error_perm("550 arquivo ausente")
+        if dst in self.arquivos and self.recusar_rnto > 0:
+            self.recusar_rnto -= 1
+            raise ftplib.error_perm("550 arquivo existe")
         self.arquivos[dst] = self.arquivos.pop(orig)
 
     def storbinary(self, comando: str, fonte, blocksize: int = 8192):
@@ -141,6 +155,8 @@ class _Servidor:
         while dados := fonte.read(blocksize):
             partes.append(dados)
         conteudo = b"".join(partes)
+        if self.perder_bytes:
+            conteudo = conteudo[: -self.perder_bytes]
         alvo = self._abs(nome)
         pai = posixpath.dirname(alvo)
         if pai not in self.pastas:
@@ -278,3 +294,168 @@ class TestSessao:
         with pytest.raises(ftplib.error_temp):
             sessao.executar(acao)
         assert len(conexoes) == 3
+
+
+def _fonte(tmp_path, arquivos: dict[str, bytes], pastas: tuple[str, ...] = ()):
+    for rel, conteudo in arquivos.items():
+        destino = tmp_path / rel
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        destino.write_bytes(conteudo)
+    for rel in pastas:
+        (tmp_path / rel).mkdir(parents=True, exist_ok=True)
+    return rotina.varrer_fonte(tmp_path)
+
+
+class TestSincronizar:
+    def test_envia_novos_e_cria_pastas_vazias(self, tmp_path, monkeypatch):
+        dados = _fonte(tmp_path, {"a.txt": b"a", "sub/b.txt": b"bb"}, ("vazia",))
+        servidor = _conectar(_Servidor(), monkeypatch)
+
+        resultado = espelho_ftp.sincronizar(tmp_path, dados, "r", _credenciais())
+
+        assert resultado.erro == ""
+        assert resultado.enviados == 2
+        assert sorted(servidor.arquivos) == ["/r/a.txt", "/r/sub/b.txt"]
+        assert "/r/vazia" in servidor.pastas
+        assert any(
+            comando.startswith("STOR /r/a.txt.agebackup.tmp")
+            for comando in servidor.comandos
+        )
+
+    def test_ignora_mesmo_tamanho(self, tmp_path, monkeypatch):
+        dados = _fonte(tmp_path, {"a.txt": b"a"})
+        _conectar(_Servidor({"/r/a.txt": b"x"}), monkeypatch)
+
+        resultado = espelho_ftp.sincronizar(tmp_path, dados, "r", _credenciais())
+
+        assert resultado.enviados == 0 and resultado.ignorados == 1
+
+    def test_reenvia_tudo_com_flag(self, tmp_path, monkeypatch):
+        dados = _fonte(tmp_path, {"a.txt": b"a"})
+        servidor = _conectar(_Servidor({"/r/a.txt": b"x"}), monkeypatch)
+
+        resultado = espelho_ftp.sincronizar(
+            tmp_path, dados, "r", _credenciais(), reenviar_tudo=True
+        )
+
+        assert resultado.enviados == 1 and servidor.arquivos["/r/a.txt"] == b"a"
+
+    def test_envia_quando_tamanho_difere(self, tmp_path, monkeypatch):
+        dados = _fonte(tmp_path, {"a.txt": b"a"})
+        servidor = _conectar(_Servidor({"/r/a.txt": b"xxxx"}), monkeypatch)
+
+        resultado = espelho_ftp.sincronizar(tmp_path, dados, "r", _credenciais())
+
+        assert resultado.enviados == 1 and servidor.arquivos["/r/a.txt"] == b"a"
+
+    def test_dry_run_nao_escreve_nada(self, tmp_path, monkeypatch):
+        dados = _fonte(tmp_path, {"a.txt": b"a", "sub/b.txt": b"bc"})
+        servidor = _conectar(_Servidor(), monkeypatch)
+
+        resultado = espelho_ftp.sincronizar(
+            tmp_path, dados, "r", _credenciais(), dry_run=True
+        )
+
+        assert resultado.planejados == 2 and resultado.planejados_bytes == 3
+        assert resultado.enviados == 0
+        assert not any(
+            comando.startswith(("STOR", "MKD", "DELE", "RNFR"))
+            for comando in servidor.comandos
+        )
+
+    def test_conflito_de_tipo_aborta_sem_escrever(self, tmp_path, monkeypatch):
+        dados = _fonte(tmp_path, {}, ("x",))
+        servidor = _conectar(_Servidor({"/r/x": b"antigo"}), monkeypatch)
+
+        resultado = espelho_ftp.sincronizar(tmp_path, dados, "r", _credenciais())
+
+        assert "x" in resultado.conflitos and resultado.erro
+        assert servidor.arquivos == {"/r/x": b"antigo"}
+
+    def test_fonte_vazia_nao_esvazia_o_espelho(self, tmp_path, monkeypatch):
+        servidor = _conectar(_Servidor({"/r/a.txt": b"a"}), monkeypatch)
+
+        resultado = espelho_ftp.sincronizar(
+            tmp_path, rotina.varrer_fonte(tmp_path), "r", _credenciais()
+        )
+
+        assert "fonte vazia" in resultado.erro
+        assert resultado.removidos == 0
+        assert servidor.arquivos == {"/r/a.txt": b"a"}
+
+    def test_arquivo_maior_que_um_bloco_chega_inteiro(self, tmp_path, monkeypatch):
+        conteudo = b"x" * (ftp.BLOCO + 123)
+        dados = _fonte(tmp_path, {"grande.bin": conteudo})
+        servidor = _conectar(_Servidor(), monkeypatch)
+
+        resultado = espelho_ftp.sincronizar(tmp_path, dados, "r", _credenciais())
+
+        assert resultado.erro == ""
+        assert servidor.arquivos["/r/grande.bin"] == conteudo
+
+    def test_nome_com_espaco_e_acento(self, tmp_path, monkeypatch):
+        nome = "nota ção.txt"
+        dados = _fonte(tmp_path, {nome: b"oi"})
+        servidor = _conectar(_Servidor(), monkeypatch)
+
+        resultado = espelho_ftp.sincronizar(tmp_path, dados, "r", _credenciais())
+
+        assert resultado.erro == ""
+        assert servidor.arquivos[f"/r/{nome}"] == b"oi"
+
+    def test_arquivo_encolhe_durante_o_envio_e_falha(self, tmp_path, monkeypatch):
+        dados = _fonte(tmp_path, {"a.txt": b"abcdef"})
+        servidor = _conectar(
+            _Servidor({"/r/antigo.txt": b"x"}, perder_bytes=2), monkeypatch
+        )
+
+        resultado = espelho_ftp.sincronizar(tmp_path, dados, "r", _credenciais())
+
+        assert resultado.erro and resultado.removidos == 0
+        assert "/r/antigo.txt" in servidor.arquivos
+        assert not any(nome.endswith(".agebackup.tmp") for nome in servidor.arquivos)
+
+    def test_progresso_a_cada_250_arquivos(self, tmp_path, monkeypatch, capsys):
+        dados = _fonte(tmp_path, {f"f{i:03}.txt": b"x" for i in range(250)})
+        _conectar(_Servidor(), monkeypatch)
+
+        resultado = espelho_ftp.sincronizar(
+            tmp_path,
+            dados,
+            "r",
+            _credenciais(),
+            progresso=lambda enviados, _bytes: print(f"{enviados} arquivo(s)"),
+        )
+
+        assert resultado.enviados == 250
+        assert "250 arquivo(s)" in capsys.readouterr().out
+
+    def test_progresso_por_volume(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.setattr(espelho_ftp, "LIMITE_PROGRESSO", 10)
+        dados = _fonte(tmp_path, {"a.txt": b"x" * 12})
+        _conectar(_Servidor(), monkeypatch)
+
+        espelho_ftp.sincronizar(
+            tmp_path,
+            dados,
+            "r",
+            _credenciais(),
+            progresso=lambda _enviados, bytes_enviados: print(f"{bytes_enviados} B"),
+        )
+
+        assert "12 B" in capsys.readouterr().out
+
+    def test_cria_a_raiz_remota_quando_ausente(self, tmp_path, monkeypatch):
+        dados = _fonte(tmp_path, {"a.txt": b"a"})
+        servidor = _conectar(_Servidor(), monkeypatch)
+
+        espelho_ftp.sincronizar(tmp_path, dados, "r", _credenciais())
+
+        assert "/r" in servidor.pastas
+
+
+def test_nome_remoto_invalido_e_ignorado_e_nao_apagado():
+    plano = espelho_ftp._planejar(
+        {"a.txt": (1, 0)}, [], {"../fora.txt": 1}, set(), False
+    )
+    assert plano.apagar == []
