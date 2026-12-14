@@ -1184,9 +1184,17 @@ aplicativo). Ele só é usado quando a seção `ftp` está vazia. A conexão usa
 ## 8c. Rotina para um segundo destino (regra 3-2-1)
 
 O backup principal mantém uma cópia do Drive no disco. A **rotina** é a camada
-seguinte: pega a pasta do backup e grava **snapshots completos** em um destino
-próprio — outro disco ou uma unidade de rede **já montada** (a rotina não monta
-nada). É o "2" da regra 3-2-1: uma segunda mídia, independente do Google.
+seguinte: pega a pasta do backup e a replica em um destino próprio — outro disco
+ou uma unidade de rede **já montada** (a rotina não monta nada), ou um servidor
+FTP/FTPS via `tipo: "ftp"`. É o "2" da regra 3-2-1: uma segunda mídia,
+independente do Google.
+
+Há dois modos, escolhidos por `destinos[].tipo` (padrão `local`):
+
+- **`local`**: grava **snapshots completos** (`AAAA-MM-DDTHHMMSS-<tipo>`) com
+  hardlinks, um ponto no tempo por execução (detalhes abaixo).
+- **`ftp`**: mantém um **espelho** da pasta de backup no servidor — envia só o
+  que mudou e remove o que sumiu, sem criar snapshots remotos.
 
 ### Configuração
 
@@ -1198,7 +1206,8 @@ na chave `rotina` (que pode ser acrescentada à mão):
   "rotina": {
     "destinos": [
       { "nome": "nas", "caminho": "/mnt/nas/bkps-rotina", "ativo": true },
-      { "nome": "hd-externo", "caminho": "/media/isaac/Backup", "ativo": false }
+      { "nome": "hd-externo", "caminho": "/media/isaac/Backup", "ativo": false },
+      { "nome": "bkps-rotina", "tipo": "ftp", "caminho": "bkps-rotina", "ativo": true }
     ],
     "manter": { "full": 4, "incremental": 14, "diferencial": 8 }
   }
@@ -1208,7 +1217,8 @@ na chave `rotina` (que pode ser acrescentada à mão):
 | Campo | Padrão | O que faz |
 | --- | --- | --- |
 | `destinos[].nome` | — | Apelido, usado em `--destino` e no nome do estado (obrigatório) |
-| `destinos[].caminho` | — | Pasta (ou unidade montada) onde os snapshots vão (obrigatório) |
+| `destinos[].tipo` | `local` | `local` = pasta/unidade montada; `ftp` = pasta no servidor do bloco `ftp` |
+| `destinos[].caminho` | — | Pasta local (ou unidade montada) no modo `local`; caminho **relativo no servidor** no modo `ftp` (obrigatório) |
 | `destinos[].ativo` | `true` | `false` desliga o destino sem apagar a entrada |
 | `manter.full` | `4` | Quantos snapshots `full` guardar (`0` = todos) |
 | `manter.incremental` | `14` | Quantos `incremental` guardar (`0` = todos) |
@@ -1256,7 +1266,50 @@ Casos de borda:
 - **Sem trava própria**: evite duas execuções simultâneas no mesmo destino
   (o cron deve espaçar os horários).
 
-### Layout no destino
+### Destino FTP (espelho)
+
+Com `tipo: "ftp"` a rotina **não cria snapshots**: ela mantém `caminho` como um
+espelho da pasta de backup. O host, a porta, o usuário, a senha cifrada e o TLS
+vêm do bloco `ftp` global do `agebackup.json` — o mesmo usado pelo
+`agebackup-enviar`. A conexão usa FTPS explícito quando `ftp.tls` está ligado.
+O `caminho` do destino é **relativo** ao servidor; não use `/` no início nem
+`.`/`..`.
+
+Semântica do espelho:
+
+- Um arquivo é considerado igual quando o **tamanho** bate com o da fonte;
+  `--full` ignora essa comparação e **reenvia tudo**. No FTP, `--incremental`
+  e `--diferencial` são sinônimos (não há âncora nem hardlink remoto).
+- Cada envio grava primeiro um temporário `.agebackup.tmp` e só depois faz o
+  `RNTO` para o nome final; se o alvo existir e o servidor recusar sobrescrever,
+  o antigo é guardado, trocado e removido. Restos de execuções interrompidas
+  são limpos no início do run.
+- Arquivos que sumiram da fonte e pastas que ficaram vazias são removidos
+  **depois** que todos os envios terminam com sucesso. Se qualquer envio falhar,
+  nada é apagado. Se a fonte estiver vazia e o espelho cheio, a execução aborta
+  sem apagar nada.
+- `manter` **não** se aplica ao FTP. Não há histórico no servidor: ele continua
+  nos `.tar.gz` do `agebackup-enviar`. Para restaurar, copie a árvore remota de
+  volta — ela é sempre a cópia mais recente da pasta de backup.
+- `--check` é somente leitura e **não cobre FTP**: sem `--destino`, os destinos
+  FTP são ignorados com um aviso; com `--destino` apontando para um FTP, o
+  comando recusa. Para conferir o espelho, use a própria rotina (ou `--full`
+  para reenviar tudo).
+- A pasta remota deve ser **exclusiva**: a rotina recusa um `caminho` vazio,
+  igual ao do envio (`envio.pasta_remota`/`ftp.pasta_remota`) ou que o
+  sobreponha, e também um nome de ano (`^\d{4}$`) quando o envio usa a raiz.
+  Dois destinos FTP não podem apontar para a mesma pasta. **Nunca aponte o
+  espelho para uma pasta compartilhada**: o conteúdo que não estiver na fonte
+  é apagado.
+
+O estado de um destino FTP fica na fonte, em
+`.agebackup-rotina/estado-<nome>.json`, no formato `versao: 2`, `modo: "ftp"`.
+Ele guarda os **50** runs mais recentes (sem snapshots para reconstruir);
+`--status --destino NOME` mostra a última sincronização sem abrir a rede.
+Destinos `local` também gravam `versao: 2` (com `modo: "local"`), e arquivos
+de estado `versao: 1` continuam legíveis.
+
+### Layout no destino (modo local)
 
 Cada execução cria `AAAA-MM-DDTHHMMSS-<tipo>`:
 
@@ -1284,11 +1337,14 @@ uv run agebackup-rotina --destino nas    # só um destino
 uv run agebackup-rotina --status         # snapshots existentes
 uv run agebackup-rotina --check          # confere os snapshots (offline)
 uv run agebackup-rotina --check --destino nas --run ID   # um snapshot específico
+uv run agebackup-rotina --destino bkps-rotina # espelha só o destino FTP
+uv run agebackup-rotina --status --destino bkps-rotina  # última sync do FTP
 uv run agebackup-rotina --version        # mostra a versão
 ```
 
 O `--dry-run` mostra quantos arquivos seriam copiados e ligados (e quanto seria
-copiado) e quantos snapshots a retenção removeria, sem gravar nada.
+copiado) e quantos snapshots a retenção removeria, sem gravar nada. Num destino
+FTP ele mostra o que seria enviado/removido, sem tocar no servidor.
 
 O `--check` é somente leitura e não usa a rede: confere o snapshot mais recente
 de cada destino ativo contra o manifesto que ele mesmo carrega. Com
@@ -1304,6 +1360,8 @@ flag desconhecida vira erro de uso (código `2`).
 ### Restaurar
 
 Não há formato proprietário: copie o arquivo de dentro do snapshot desejado.
+Num destino FTP, copie a árvore remota direto — ela é o espelho mais recente da
+pasta de backup (o histórico fica nos `.tar.gz` do `agebackup-enviar`).
 
 ```sh
 cp "/mnt/nas/bkps-rotina/2026-11-06T223000-inc/Documentos/contrato.docx" ~/

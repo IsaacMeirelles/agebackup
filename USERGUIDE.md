@@ -1236,6 +1236,45 @@ diretório. Excluir um arquivo na origem **não** o apaga dos snapshots antigos:
 cada snapshot é um ponto no tempo. A retenção é o único ponto que remove
 snapshots antigos, e apagar um não corrompe os outros.
 
+### Destino FTP (espelho)
+
+Para usar o storagebox (ou outro servidor), acrescente um destino com
+`"tipo": "ftp"`:
+
+```json
+{
+  "rotina": {
+    "destinos": [
+      { "nome": "bkps-rotina", "tipo": "ftp", "caminho": "bkps-rotina", "ativo": true }
+    ]
+  }
+}
+```
+
+| Campo | O que faz |
+| --- | --- |
+| `tipo` | `ftp` ativa o espelho; sem ele, o destino é local |
+| `caminho` | Pasta **no servidor**, relativa (sem `/` no início); deve ser exclusiva do espelho |
+
+Atenção:
+
+- A senha e o host **não** vão nesse destino: eles vêm do bloco `ftp` do
+  `agebackup.json` (o mesmo do `agebackup-enviar`), com a senha cifrada.
+- A pasta remota é **sincronizada**: arquivos que não existem na fonte são
+  apagados e pastas vazias são removidas. **Não use uma pasta compartilhada**
+  com outros arquivos — só coloque ali o que o espelho deve guardar.
+- Não há snapshots remotos nem hardlink. Cada execução deixa a árvore remota
+  igual à pasta de backup; o histórico continua nos `.tar.gz` do
+  `agebackup-enviar`.
+- `--full` reenvia tudo; `--incremental` e `--diferencial` são iguais no FTP.
+  `--check` não cobre FTP (com `--destino` FTP ele recusa).
+- A pasta do espelho não pode ser a mesma do envio nem sobrepor a ela, e dois
+  destinos FTP não podem usar a mesma pasta.
+
+Antes de apontar para a pasta definitiva, faça um `--dry-run` e confira o plano.
+O `--status --destino bkps-rotina` mostra a última sincronização sem abrir a
+rede.
+
 ### Rodar
 
 ```sh
@@ -1248,6 +1287,8 @@ uv run agebackup-rotina --status         # snapshots existentes
 uv run agebackup-rotina --status --destino nas   # só um destino no status
 uv run agebackup-rotina --check          # confere os snapshots (offline)
 uv run agebackup-rotina --check --destino nas --run ID   # um snapshot específico
+uv run agebackup-rotina --destino bkps-rotina # só o destino FTP
+uv run agebackup-rotina --full --destino bkps-rotina  # reenvia tudo ao FTP
 uv run agebackup-rotina --version        # mostra a versão
 ```
 

@@ -202,8 +202,9 @@ de rede nos testes.
 
 ## Roadmap
 
-> **Fases A, B, E1 e E3 concluídas.** A tabela abaixo lista o que está pronto e
-> o que falta — os itens marcados como pendentes **não existem** no código atual.
+> **Fases A, B, E1, E2 e E3 concluídas.** A tabela abaixo lista o que está pronto
+> e o que falta — os itens marcados como pendentes **não existem** no código
+> atual.
 
 | Fase | O que traz |
 | --- | --- |
@@ -211,7 +212,7 @@ de rede nos testes.
 | ~~**B**~~ | **Concluída:** detecção de renomeações/movimentações via manifesto (sem cópia órfã no nome antigo) + `--check` — verificação offline de integridade |
 | ~~**E1**~~ | **Concluída:** `agebackup-rotina` — snapshots full/incremental/diferencial com hardlinks para destinos locais ou unidades de rede montadas, retenção por tipo e estado na fonte |
 | ~~**E3**~~ | **Concluída:** `agebackup-rotina --check` — confere um snapshot contra o manifesto que ele mesmo carrega, offline, com filtro por `--destino` e `--run` |
-| **E2** | Rotina para destinos FTP/FTPS (mesma semântica da E1, sem hardlink remoto) |
+| ~~**E2**~~ | **Concluída:** `agebackup-rotina` em espelho para FTP/FTPS — envia só o que mudou (compara por tamanho), remove o que sumiu e poda pastas; sem histórico no FTP (ele segue nos `.tar.gz` do `agebackup-enviar`) |
 | **C** | Downloads paralelos com `--workers` (padrão 4) e progresso/ETA por arquivo |
 | **D** | Suíte opt-in contra a API real (`pytest -m real`, com credenciais) |
 

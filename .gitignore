@@ -49,3 +49,6 @@ architecture-diagram.html
 diagrams/
 docs/mermaid-diagram-*.mmd
 mermaid-diagram-*.mmd
+
+# worktrees locais
+.worktrees/

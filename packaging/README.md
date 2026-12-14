@@ -23,6 +23,9 @@ Saída (em `dist/`, que é *gitignored*):
 | `dist/agebackup-enviar` | `uv run agebackup-enviar` |
 | `dist/agebackup-rotina` | `uv run agebackup-rotina` |
 
+O `agebackup-rotina` também alcança destinos FTP/FTPS (espelho incremental via
+`ftplib` da stdlib); o processo de build não muda por causa disso.
+
 Os intermediários ficam em `build/pyinstaller/` (`build/` também é *gitignored*)
 e podem ser apagados a qualquer momento.
 
