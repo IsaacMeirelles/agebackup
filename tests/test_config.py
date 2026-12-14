@@ -804,3 +804,72 @@ def test_compactacao_destino_nao_texto_vira_vazio(home_isolado):
     )
 
     assert config_mod.load().compactacao.destino == ""
+
+class TestRotinaConfigTipo:
+    def test_destino_sem_tipo_continua_local(self, home_isolado):
+        config_mod.CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        config_mod.CONFIG_FILE.write_text(
+            json.dumps(
+                {"rotina": {"destinos": [{"nome": "nas", "caminho": "/mnt/nas"}]}}
+            ),
+            encoding="utf-8",
+        )
+
+        config = config_mod.load()
+
+        assert config.rotina.destinos[0].tipo == "local"
+
+    def test_destino_ftp_preserva_tipo(self, home_isolado):
+        config_mod.CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        config_mod.CONFIG_FILE.write_text(
+            json.dumps(
+                {
+                    "rotina": {
+                        "destinos": [
+                            {
+                                "nome": "hetzner",
+                                "tipo": " FTP ",
+                                "caminho": "bkps-rotina",
+                            }
+                        ]
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        config = config_mod.load()
+
+        assert config.rotina.destinos[0].tipo == "ftp"
+
+    def test_tipo_desconhecido_e_preservado_para_recusa(self, home_isolado):
+        config_mod.CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        config_mod.CONFIG_FILE.write_text(
+            json.dumps(
+                {
+                    "rotina": {
+                        "destinos": [
+                            {"nome": "x", "tipo": "s3", "caminho": "/mnt/x"}
+                        ]
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        config = config_mod.load()
+
+        assert config.rotina.destinos[0].tipo == "s3"
+
+    def test_tipo_nao_texto_vira_local(self, home_isolado):
+        config_mod.CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        config_mod.CONFIG_FILE.write_text(
+            json.dumps(
+                {"rotina": {"destinos": [{"nome": "x", "tipo": 7, "caminho": "/mnt/x"}]}}
+            ),
+            encoding="utf-8",
+        )
+
+        config = config_mod.load()
+
+        assert config.rotina.destinos[0].tipo == "local"

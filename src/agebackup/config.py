@@ -239,13 +239,15 @@ class DestinoRotinaConfig:
     """Um destino secundário da rotina (cópia do backup local).
 
     `caminho` é uma pasta normal ou uma unidade de rede já montada (ex.:
-    ``/mnt/nas/bkps-rotina``). `ativo` permite desligar o destino sem apagar a
-    entrada da configuração.
+    ``/mnt/nas/bkps-rotina``) quando `tipo` é ``local``. Para `tipo="ftp"`,
+    `caminho` é a pasta remota relativa à raiz do login. `ativo` permite
+    desligar o destino sem apagar a entrada da configuração.
     """
 
     nome: str = ""
     caminho: str = ""
     ativo: bool = True
+    tipo: str = "local"
 
 
 @dataclass
@@ -362,11 +364,18 @@ def _ajustar_rotina(dados: dict) -> dict:
             continue
         if not nome.strip() or not caminho.strip():
             continue
+        bruto_tipo = item.get("tipo")
+        tipo = (
+            bruto_tipo.strip().lower()
+            if isinstance(bruto_tipo, str) and bruto_tipo.strip()
+            else "local"
+        )
         destinos.append(
             DestinoRotinaConfig(
                 nome=nome.strip(),
                 caminho=caminho.strip(),
                 ativo=bool(item.get("ativo", True)),
+                tipo=tipo,
             )
         )
 

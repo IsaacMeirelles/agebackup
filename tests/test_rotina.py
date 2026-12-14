@@ -658,6 +658,9 @@ class TestConfig:
         config.rotina.destinos = [
             DestinoRotinaConfig(nome="nas", caminho="/mnt/nas"),
             DestinoRotinaConfig(nome="off", caminho="/mnt/off", ativo=False),
+            DestinoRotinaConfig(
+                nome="ftp", caminho="bkps-rotina", tipo="ftp", ativo=False
+            ),
         ]
         config.rotina.manter = ManterRotinaConfig(full=2, incremental=3, diferencial=4)
 
@@ -665,9 +668,13 @@ class TestConfig:
         carregada = config_mod.load()
 
         assert [
-            (destino.nome, destino.caminho, destino.ativo)
+            (destino.nome, destino.caminho, destino.ativo, destino.tipo)
             for destino in carregada.rotina.destinos
-        ] == [("nas", "/mnt/nas", True), ("off", "/mnt/off", False)]
+        ] == [
+            ("nas", "/mnt/nas", True, "local"),
+            ("off", "/mnt/off", False, "local"),
+            ("ftp", "bkps-rotina", False, "ftp"),
+        ]
         assert carregada.rotina.manter == ManterRotinaConfig(
             full=2, incremental=3, diferencial=4
         )
