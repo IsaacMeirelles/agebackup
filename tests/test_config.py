@@ -805,6 +805,7 @@ def test_compactacao_destino_nao_texto_vira_vazio(home_isolado):
 
     assert config_mod.load().compactacao.destino == ""
 
+
 class TestRotinaConfigTipo:
     def test_destino_sem_tipo_continua_local(self, home_isolado):
         config_mod.CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -848,9 +849,7 @@ class TestRotinaConfigTipo:
             json.dumps(
                 {
                     "rotina": {
-                        "destinos": [
-                            {"nome": "x", "tipo": "s3", "caminho": "/mnt/x"}
-                        ]
+                        "destinos": [{"nome": "x", "tipo": "s3", "caminho": "/mnt/x"}]
                     }
                 }
             ),
@@ -865,7 +864,11 @@ class TestRotinaConfigTipo:
         config_mod.CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
         config_mod.CONFIG_FILE.write_text(
             json.dumps(
-                {"rotina": {"destinos": [{"nome": "x", "tipo": 7, "caminho": "/mnt/x"}]}}
+                {
+                    "rotina": {
+                        "destinos": [{"nome": "x", "tipo": 7, "caminho": "/mnt/x"}]
+                    }
+                }
             ),
             encoding="utf-8",
         )

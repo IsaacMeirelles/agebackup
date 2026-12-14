@@ -30,7 +30,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from agebackup import argumentos
+from agebackup import argumentos, espelho_ftp
+from agebackup import ftp as ftp_mod
 from agebackup.backup import carregar_configuracao, formatar_bytes
 from agebackup.config import (
     Config,
@@ -42,6 +43,9 @@ from agebackup.verificacao import SUFIXO_TMP, ResultadoCheck, exibir, verificar
 
 # Pasta (na fonte) com o estado da rotina. Fica fora dos snapshots.
 ROTINA_DIR = ".agebackup-rotina"
+
+# Quantos runs ficam no historico de um destino FTP (nao ha snapshots la).
+HISTORICO_ESPELHO = 50
 
 # Sufixo curto que entra no nome do diretório de cada snapshot.
 SUFIXO_RUN = {"full": "full", "incremental": "inc", "diferencial": "dif"}
@@ -341,7 +345,7 @@ def carregar_estado(fonte: Path, nome_destino: str) -> dict:
         dados = json.loads(arquivo.read_text(encoding="utf-8"))
     except OSError, json.JSONDecodeError:
         return {}
-    if not isinstance(dados, dict) or dados.get("versao") != 1:
+    if not isinstance(dados, dict) or dados.get("versao") not in (1, 2):
         return {}
     return dados
 
@@ -373,7 +377,8 @@ def salvar_estado(
         runs.append(item)
 
     dados = {
-        "versao": 1,
+        "versao": 2,
+        "modo": "local",
         "destino": str(destino),
         "atualizado_em": _agora(),
         "runs": runs,
@@ -392,6 +397,77 @@ def salvar_estado(
     )
     os.replace(parcial, arquivo)
     return arquivo
+
+
+def salvar_estado_espelho(
+    fonte: Path, nome_destino: str, pasta_remota: str, registro: dict
+) -> Path:
+    """Grava o historico do espelho FTP, limitado aos ultimos 50 runs."""
+    anterior = carregar_estado(fonte, nome_destino)
+    runs = []
+    for item in anterior.get("runs") or []:
+        if isinstance(item, dict) and isinstance(item.get("id"), str):
+            runs.append(item)
+    runs.append(registro)
+    runs = runs[-HISTORICO_ESPELHO:]
+
+    dados = {
+        "versao": 2,
+        "modo": "ftp",
+        "destino": f"ftp:{pasta_remota}",
+        "atualizado_em": _agora(),
+        "runs": runs,
+        "ultimo_run": runs[-1]["id"],
+    }
+
+    pasta = fonte / ROTINA_DIR
+    pasta.mkdir(parents=True, exist_ok=True)
+    arquivo = caminho_estado(fonte, nome_destino)
+    parcial = arquivo.with_name(arquivo.name + SUFIXO_TMP)
+    parcial.write_text(
+        json.dumps(dados, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+    os.replace(parcial, arquivo)
+    return arquivo
+
+
+def _conflita_com_envio(espelho: str, base: str) -> bool:
+    """True se a pasta do espelho pode apagar arquivos do envio de .tar.gz."""
+    if not base:
+        return bool(re.fullmatch(r"\d{4}", espelho))
+    return (
+        espelho == base
+        or espelho.startswith(f"{base}/")
+        or base.startswith(f"{espelho}/")
+    )
+
+
+def validar_destinos_ftp(destinos: list[DestinoRotinaConfig], config: Config) -> str:
+    """Recusa tipos e pastas FTP invalidas antes de qualquer escrita."""
+    base = (config.envio.pasta_remota or config.ftp.pasta_remota or "").strip("/")
+    vistos: dict[str, str] = {}
+    for destino in destinos:
+        tipo = (destino.tipo or "local").strip().lower()
+        if tipo not in {"local", "ftp"}:
+            return f"destino {destino.nome!r}: tipo de destino desconhecido ({tipo!r})"
+        if tipo != "ftp":
+            continue
+        try:
+            caminho = espelho_ftp.validar_caminho(destino.caminho)
+        except ValueError:
+            return f"destino {destino.nome!r}: pasta remota invalida: {destino.caminho}"
+        if _conflita_com_envio(caminho, base):
+            return (
+                f"destino {destino.nome!r}: a pasta remota nao pode se sobrepor "
+                f"a pasta do envio ({base}/{caminho})"
+            )
+        if caminho in vistos:
+            return (
+                f"destinos FTP com a mesma pasta remota: {vistos[caminho]!r} "
+                f"e {destino.nome!r}"
+            )
+        vistos[caminho] = destino.nome
+    return ""
 
 
 def _novo_run_id(destino: Path, tipo: str, momento: datetime) -> str:
@@ -445,6 +521,85 @@ def _destinos_ativos(
     return destinos, ""
 
 
+def _executar_espelho(
+    fonte: Path,
+    dados: Fonte,
+    config: Config,
+    destino_cfg: DestinoRotinaConfig,
+    tipo: str,
+    dry_run: bool,
+) -> bool:
+    """Sincroniza um destino FTP; devolve True quando ele falhou."""
+    nome = destino_cfg.nome or destino_cfg.caminho
+    print(f"\n  {nome}: {destino_cfg.caminho}")
+    if not config.ftp.tem_dados():
+        print("    ERRO: FTP nao configurado no agebackup.json", file=sys.stderr)
+        return True
+    try:
+        credenciais = ftp_mod.obter_credenciais(config)
+    except (OSError, ValueError) as erro:
+        print(f"    ERRO: credenciais FTP: {erro}", file=sys.stderr)
+        return True
+
+    momento = datetime.now()
+    try:
+        resultado = espelho_ftp.sincronizar(
+            fonte,
+            dados,
+            destino_cfg.caminho,
+            credenciais,
+            dry_run=dry_run,
+            reenviar_tudo=(tipo == "full"),
+            progresso=lambda enviados, bytes_enviados: print(
+                f"    {enviados} arquivo(s) enviado(s) "
+                f"({formatar_bytes(bytes_enviados)})"
+            ),
+        )
+    except Exception as erro:  # noqa: BLE001 - um destino nao derruba os outros
+        print(f"    ERRO: {erro}", file=sys.stderr)
+        return True
+
+    if resultado.erro:
+        print(f"    ERRO: {resultado.erro}", file=sys.stderr)
+        if resultado.conflitos:
+            print(
+                f"    tipos divergentes: {', '.join(resultado.conflitos[:5])}",
+                file=sys.stderr,
+            )
+        return True
+
+    if dry_run:
+        print(
+            f"    simulacao: {resultado.planejados} a enviar "
+            f"({formatar_bytes(resultado.planejados_bytes)}), "
+            f"{resultado.planejados_removidos} a remover"
+        )
+        return False
+
+    print(
+        f"    enviados: {resultado.enviados} arquivo(s) "
+        f"({formatar_bytes(resultado.bytes)}), "
+        f"ignorados: {resultado.ignorados}, removidos: {resultado.removidos}"
+    )
+    registro = {
+        "id": f"{momento:%Y-%m-%dT%H%M%S}",
+        "tipo": "espelho",
+        "inicio": momento.astimezone().isoformat(timespec="seconds"),
+        "fim": _agora(),
+        "enviados": resultado.enviados,
+        "bytes": resultado.bytes,
+        "ignorados": resultado.ignorados,
+        "removidos": resultado.removidos,
+        "pastas_removidas": resultado.pastas_removidas,
+    }
+    try:
+        salvar_estado_espelho(fonte, nome, destino_cfg.caminho, registro)
+    except OSError as erro:
+        print(f"    aviso: estado nao atualizado: {erro}", file=sys.stderr)
+        return True
+    return False
+
+
 def executar_rotina(
     config: Config,
     tipo: str,
@@ -461,6 +616,11 @@ def executar_rotina(
     destinos, erro = _destinos_ativos(config, nome_destino)
     if erro:
         print(f"  ERRO: {erro}", file=sys.stderr)
+        return 1
+
+    erro_ftp = validar_destinos_ftp(destinos, config)
+    if erro_ftp:
+        print(f"  ERRO: {erro_ftp}", file=sys.stderr)
         return 1
 
     _titulo(f"Rotina - {tipo}")
@@ -481,6 +641,13 @@ def executar_rotina(
     falhou = False
 
     for destino_cfg in destinos:
+        if destino_cfg.tipo == "ftp":
+            falhou = (
+                _executar_espelho(fonte, dados, config, destino_cfg, tipo, dry_run)
+                or falhou
+            )
+            continue
+
         caminho = Path(destino_cfg.caminho).expanduser()
         nome = destino_cfg.nome or str(caminho)
 
@@ -602,11 +769,34 @@ def _status(config: Config, nome_destino: str = "") -> int:
         f"diferencial={manter.diferencial or 'todos'}"
     )
 
+    fonte = Path(config.backup.destination).expanduser()
     for destino_cfg in destinos:
         caminho = Path(destino_cfg.caminho).expanduser()
         situacao = "ativo" if destino_cfg.ativo else "inativo"
-        print(f"\n  {destino_cfg.nome or caminho} ({situacao}): {caminho}")
 
+        if destino_cfg.tipo == "ftp":
+            print(
+                f"\n  {destino_cfg.nome or destino_cfg.caminho} ({situacao}): "
+                f"ftp:{destino_cfg.caminho}"
+            )
+            estado = carregar_estado(fonte, destino_cfg.nome or destino_cfg.caminho)
+            runs = estado.get("runs") or []
+            if not runs:
+                print("    (nunca sincronizado)")
+                continue
+            ultimo = runs[-1]
+            print(
+                f"    {len(runs)} sincronizacao(oes); ultima: "
+                f"{ultimo.get('id', '?')} (espelho)"
+            )
+            print(
+                f"    ultima: {ultimo.get('enviados', 0)} enviado(s) "
+                f"({formatar_bytes(ultimo.get('bytes', 0))}), "
+                f"{ultimo.get('removidos', 0)} removido(s)"
+            )
+            continue
+
+        print(f"\n  {destino_cfg.nome or caminho} ({situacao}): {caminho}")
         if not caminho.is_dir():
             print("    (inacessivel)")
             continue
@@ -641,6 +831,24 @@ def _check(config: Config, run_id: str = "", nome_destino: str = "") -> int:
     if erro:
         print(f"  ERRO: {erro}", file=sys.stderr)
         return 1
+
+    ftp_destinos = [destino for destino in destinos if destino.tipo == "ftp"]
+    if ftp_destinos and nome_destino:
+        print(
+            f"  ERRO: destino {nome_destino!r}: FTP nao tem check; "
+            "use a rotina com --full para reenviar",
+            file=sys.stderr,
+        )
+        return 1
+    if ftp_destinos:
+        for destino in ftp_destinos:
+            print(
+                f"  {destino.nome}: destino FTP nao tem check; ignorado",
+                file=sys.stderr,
+            )
+        destinos = [destino for destino in destinos if destino.tipo != "ftp"]
+        if not destinos:
+            return 0
 
     _titulo("Rotina - check")
     falhou = False

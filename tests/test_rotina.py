@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 
 from agebackup import config as config_mod
+from agebackup import espelho_ftp, rotina
 from agebackup import manifest as manifest_mod
-from agebackup import rotina
 from agebackup.config import Config, DestinoRotinaConfig, ManterRotinaConfig
 from agebackup.verificacao import ResultadoCheck
 
@@ -329,7 +329,8 @@ class TestEstado:
         rotina.executar_rotina(_config(fonte, [("nas", destino)]), "full")
 
         estado = rotina.carregar_estado(fonte, "nas")
-        assert estado["versao"] == 1
+        assert estado["versao"] == 2
+        assert estado["modo"] == "local"
         assert estado["ultimo_full"].endswith("-full")
         assert estado["ultimo_run"] == estado["ultimo_full"]
         assert estado["runs"][0]["arquivos"] == 1
@@ -872,3 +873,257 @@ class TestCheck:
 
         assert erro.value.code == 0
         assert capsys.readouterr().out.strip() == "agebackup-rotina 0.1.0"
+
+
+def _config_ftp(fonte: Path, destinos: list[DestinoRotinaConfig], *, pasta_envio=""):
+    config = Config()
+    config.backup.destination = str(fonte)
+    config.rotina.destinos = destinos
+    config.ftp.host, config.ftp.usuario, config.ftp.senha_criptografada = "x", "u", ""
+    config.ftp.pasta_remota = pasta_envio
+    return config
+
+
+def _destino_ftp(nome="hetzner", caminho="homolog/espelho", tipo="ftp"):
+    return DestinoRotinaConfig(nome=nome, caminho=caminho, tipo=tipo)
+
+
+def _resultado_espelho(**kwargs):
+    valores = {
+        "enviados": 0,
+        "bytes": 0,
+        "ignorados": 0,
+        "removidos": 0,
+        "pastas_removidas": 0,
+    }
+    valores.update(kwargs)
+    return espelho_ftp.ResultadoEspelho(**valores)
+
+
+class TestFtp:
+    def test_ftp_sincroniza_e_grava_estado(self, tmp_path, monkeypatch):
+        fonte = tmp_path / "fonte"
+        _criar(fonte, {"a.txt": b"a"})
+        config = _config_ftp(fonte, [_destino_ftp()])
+        chamadas = []
+
+        def falso(*args, **kwargs):
+            chamadas.append(kwargs)
+            return _resultado_espelho(enviados=2, bytes=10, ignorados=1, removidos=1)
+
+        monkeypatch.setattr(espelho_ftp, "sincronizar", falso)
+
+        codigo = rotina.executar_rotina(config, "incremental")
+
+        assert codigo == 0
+        assert chamadas[0]["reenviar_tudo"] is False
+        estado = rotina.carregar_estado(fonte, "hetzner")
+        assert estado["versao"] == 2 and estado["modo"] == "ftp"
+        assert estado["runs"][-1]["tipo"] == "espelho"
+        assert estado["runs"][-1]["enviados"] == 2
+
+    def test_ftp_sem_bloco_global_falha(self, tmp_path, monkeypatch, capsys):
+        fonte = tmp_path / "fonte"
+        _criar(fonte, {"a.txt": b"a"})
+        config = _config_ftp(fonte, [_destino_ftp()])
+        config.ftp.host = ""
+
+        def explode(*args, **kwargs):
+            raise AssertionError("sincronizar nao devia ser chamado")
+
+        monkeypatch.setattr(espelho_ftp, "sincronizar", explode)
+
+        codigo = rotina.executar_rotina(config, "full")
+
+        assert codigo == 1
+        assert "FTP nao configurado" in capsys.readouterr().err
+
+    def test_erro_no_ftp_nao_impede_destino_local(self, tmp_path, monkeypatch):
+        fonte, local = tmp_path / "fonte", tmp_path / "destino"
+        local.mkdir()
+        _criar(fonte, {"a.txt": b"a"})
+        config = _config_ftp(
+            fonte,
+            [
+                _destino_ftp(),
+                DestinoRotinaConfig(nome="nas", caminho=str(local)),
+            ],
+        )
+
+        def falha(*args, **kwargs):
+            raise OSError("rede caiu")
+
+        monkeypatch.setattr(espelho_ftp, "sincronizar", falha)
+
+        codigo = rotina.executar_rotina(config, "full")
+
+        assert codigo == 1 and _runs(local, "full")
+
+    def test_full_mapeia_reenviar_tudo(self, tmp_path, monkeypatch):
+        fonte = tmp_path / "fonte"
+        _criar(fonte, {"a.txt": b"a"})
+        chamadas = []
+
+        def falso(*args, **kwargs):
+            chamadas.append(kwargs)
+            return _resultado_espelho()
+
+        monkeypatch.setattr(espelho_ftp, "sincronizar", falso)
+
+        codigo = rotina.executar_rotina(_config_ftp(fonte, [_destino_ftp()]), "full")
+
+        assert codigo == 0 and chamadas[0]["reenviar_tudo"] is True
+
+    def test_dry_run_ftp_nao_grava_estado(self, tmp_path, monkeypatch, capsys):
+        fonte = tmp_path / "fonte"
+        _criar(fonte, {"a.txt": b"a"})
+        monkeypatch.setattr(
+            espelho_ftp,
+            "sincronizar",
+            lambda *a, **k: _resultado_espelho(
+                planejados=2, planejados_bytes=3, planejados_removidos=1
+            ),
+        )
+
+        codigo = rotina.executar_rotina(
+            _config_ftp(fonte, [_destino_ftp()]), "full", dry_run=True
+        )
+
+        assert codigo == 0 and "Simulacao" in capsys.readouterr().out
+        assert not rotina.caminho_estado(fonte, "hetzner").exists()
+
+    def test_pasta_remota_sobreposta_ao_envio_e_recusada(self, tmp_path, monkeypatch):
+        fonte = tmp_path / "fonte"
+        _criar(fonte, {"a.txt": b"a"})
+        config = _config_ftp(
+            fonte,
+            [
+                _destino_ftp("a", "homolog/envio/x"),
+                _destino_ftp("b", "homolog"),
+                _destino_ftp("c", "2026"),
+            ],
+            pasta_envio="homolog/envio",
+        )
+
+        def explode(*args, **kwargs):
+            raise AssertionError("sincronizar nao devia ser chamado")
+
+        monkeypatch.setattr(espelho_ftp, "sincronizar", explode)
+
+        assert rotina.executar_rotina(config, "full") == 1
+
+    def test_dois_destinos_ftp_com_mesma_pasta_sao_recusados(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        fonte = tmp_path / "fonte"
+        _criar(fonte, {"a.txt": b"a"})
+        config = _config_ftp(
+            fonte,
+            [
+                _destino_ftp("a", "homolog/espelho"),
+                _destino_ftp("b", " homolog/espelho/ "),
+            ],
+        )
+
+        def explode(*args, **kwargs):
+            raise AssertionError("sincronizar nao devia ser chamado")
+
+        monkeypatch.setattr(espelho_ftp, "sincronizar", explode)
+
+        assert rotina.executar_rotina(config, "full") == 1
+        assert "mesma pasta remota" in capsys.readouterr().err
+
+    def test_tipo_desconhecido_e_recusado(self, tmp_path, capsys):
+        fonte = tmp_path / "fonte"
+        _criar(fonte, {"a.txt": b"a"})
+        config = _config_ftp(fonte, [_destino_ftp("x", "/mnt/x", "s3")])
+
+        assert rotina.executar_rotina(config, "full") == 1
+        assert "tipo de destino" in capsys.readouterr().err
+
+    def test_caminho_remoto_invalido_e_recusado(self, tmp_path, capsys):
+        fonte = tmp_path / "fonte"
+        _criar(fonte, {"a.txt": b"a"})
+        config = _config_ftp(fonte, [_destino_ftp("x", "a/../b")])
+
+        assert rotina.executar_rotina(config, "full") == 1
+        assert "pasta remota" in capsys.readouterr().err
+
+    def test_status_ftp_mostra_ultima_sincronizacao(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        fonte = tmp_path / "fonte"
+        fonte.mkdir()
+        rotina.salvar_estado_espelho(
+            fonte,
+            "hetzner",
+            "homolog/espelho",
+            {
+                "id": "2026-12-13T120000",
+                "tipo": "espelho",
+                "enviados": 2,
+                "bytes": 10,
+                "removidos": 1,
+            },
+        )
+        config = _config_ftp(fonte, [_destino_ftp()])
+        monkeypatch.setattr(rotina, "carregar_configuracao", lambda: config)
+
+        assert rotina.main(["--status", "--destino", "hetzner"]) == 0
+        saida = capsys.readouterr().out
+        assert "espelho" in saida and "2026-" in saida
+
+    def test_status_ftp_nunca_sincronizado(self, tmp_path, monkeypatch, capsys):
+        fonte = tmp_path / "fonte"
+        fonte.mkdir()
+        config = _config_ftp(fonte, [_destino_ftp()])
+        monkeypatch.setattr(rotina, "carregar_configuracao", lambda: config)
+
+        assert rotina.main(["--status", "--destino", "hetzner"]) == 0
+        assert "nunca sincronizado" in capsys.readouterr().out
+
+    def test_check_ignora_destino_ftp_sem_filtro(self, tmp_path, monkeypatch, capsys):
+        fonte, local = tmp_path / "fonte", tmp_path / "destino"
+        local.mkdir()
+        _fonte_com_manifesto(fonte, {"a.txt": b"a"})
+        rotina.executar_rotina(_config(fonte, [("nas", local)]), "full")
+        config = _config_ftp(
+            fonte,
+            [_destino_ftp(), DestinoRotinaConfig(nome="nas", caminho=str(local))],
+        )
+        monkeypatch.setattr(rotina, "carregar_configuracao", lambda: config)
+
+        assert rotina.main(["--check"]) == 0
+        assert "FTP" in capsys.readouterr().err
+
+    def test_check_com_destino_ftp_recusa(self, tmp_path, monkeypatch):
+        fonte = tmp_path / "fonte"
+        fonte.mkdir()
+        config = _config_ftp(fonte, [_destino_ftp()])
+        monkeypatch.setattr(rotina, "carregar_configuracao", lambda: config)
+
+        assert rotina.main(["--check", "--destino", "hetzner"]) == 1
+
+    def test_estado_v1_continua_legivel(self, tmp_path):
+        fonte = tmp_path / "fonte"
+        arquivo = rotina.caminho_estado(fonte, "antigo")
+        arquivo.parent.mkdir(parents=True, exist_ok=True)
+        arquivo.write_text(
+            json.dumps({"versao": 1, "runs": [{"id": "antigo"}]}), encoding="utf-8"
+        )
+
+        assert rotina.carregar_estado(fonte, "antigo") != {}
+
+    def test_historico_espelho_limitado_a_50(self, tmp_path):
+        fonte = tmp_path / "fonte"
+        for indice in range(60):
+            rotina.salvar_estado_espelho(
+                fonte,
+                "hetzner",
+                "homolog/espelho",
+                {"id": f"2026-01-01T00{indice:04d}", "tipo": "espelho"},
+            )
+
+        estado = rotina.carregar_estado(fonte, "hetzner")
+        assert len(estado["runs"]) == 50
+        assert estado["runs"][-1]["id"] == "2026-01-01T000059"
