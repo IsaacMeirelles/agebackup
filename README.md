@@ -202,9 +202,7 @@ de rede nos testes.
 
 ## Roadmap
 
-> **Fases A, B, E1, E2 e E3 concluídas.** A tabela abaixo lista o que está pronto
-> e o que falta — os itens marcados como pendentes **não existem** no código
-> atual.
+> **Fases A, B, C, D, E1, E2 e E3 concluídas.**
 
 | Fase | O que traz |
 | --- | --- |
@@ -213,8 +211,8 @@ de rede nos testes.
 | ~~**E1**~~ | **Concluída:** `agebackup-rotina` — snapshots full/incremental/diferencial com hardlinks para destinos locais ou unidades de rede montadas, retenção por tipo e estado na fonte |
 | ~~**E3**~~ | **Concluída:** `agebackup-rotina --check` — confere um snapshot contra o manifesto que ele mesmo carrega, offline, com filtro por `--destino` e `--run` |
 | ~~**E2**~~ | **Concluída:** `agebackup-rotina` em espelho para FTP/FTPS — envia só o que mudou (compara por tamanho), remove o que sumiu e poda pastas; sem histórico no FTP (ele segue nos `.tar.gz` do `agebackup-enviar`) |
-| **C** | Downloads paralelos com `--workers` (padrão 4) e progresso/ETA por arquivo |
-| **D** | Suíte opt-in contra a API real (`pytest -m real`, com credenciais) |
+| ~~**C**~~ | **Concluída:** downloads paralelos com `--workers` (padrão 4) e progresso/ETA por arquivo |
+| ~~**D**~~ | **Concluída:** suíte opt-in contra a API real (`pytest -m real`, com credenciais); suíte padrão não faz rede |
 
 ## Licença
 

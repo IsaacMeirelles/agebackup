@@ -50,6 +50,22 @@ def test_inteiro_invalido_vira_erro_de_tipo():
         argumentos.inteiro("muitos")
 
 
+def test_backup_cli_workers_padrao():
+    args = cli._parser().parse_args([])
+    assert args.workers == 4
+
+
+def test_backup_cli_aceita_workers():
+    args = cli._parser().parse_args(["--workers", "2"])
+    assert args.workers == 2
+
+
+def test_backup_cli_workers_invalido():
+    with pytest.raises(SystemExit) as erro:
+        cli._parser().parse_args(["--workers", "0"])
+    assert erro.value.code == 2
+
+
 CURADOS = [cli, setup, compactacao, ftp]
 
 

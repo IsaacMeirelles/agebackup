@@ -48,3 +48,11 @@ def inteiro(texto: str) -> int:
         raise argparse.ArgumentTypeError(
             f"espera um numero inteiro: {texto!r}"
         ) from erro
+
+
+def workers(texto: str) -> int:
+    """Tipo de ``--workers``: inteiro >= 1."""
+    valor = inteiro(texto)
+    if valor < 1:
+        raise argparse.ArgumentTypeError("espera um inteiro >= 1")
+    return valor

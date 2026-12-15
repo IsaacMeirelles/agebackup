@@ -187,11 +187,14 @@ def _iter_chunks(downloader: MediaIoBaseDownload) -> Iterator[int]:
         yield int(status.progress() * 100)
 
 
-def _download(request: object, destination: Path) -> Path:
+def _download(request: object, destination: Path, *, on_progress=None) -> Path:
     """Baixa a requisição para destination de forma atômica.
 
     Escreve em `.tmp` e renomeia ao final, para que uma interrupção não deixe
     um arquivo truncado com aparência de completo.
+
+    ``on_progress``, quando informado, recebe ``(pct, baixados, total)`` a cada
+    chunk (bytes; ``total`` pode ser ``None``).
     """
     destination.parent.mkdir(parents=True, exist_ok=True)
     partial = destination.with_name(f"{destination.name}.tmp")
@@ -199,8 +202,11 @@ def _download(request: object, destination: Path) -> Path:
     try:
         with partial.open("wb") as handle:
             downloader = MediaIoBaseDownload(handle, request, chunksize=CHUNK_SIZE)
-            for _ in _iter_chunks(downloader):
-                pass
+            for pct in _iter_chunks(downloader):
+                if on_progress is not None:
+                    total = getattr(downloader, "total_size", None)
+                    baixados = getattr(downloader, "resumable_progress", None)
+                    on_progress(pct, baixados, total)
         partial.replace(destination)
     except HttpError as error:
         partial.unlink(missing_ok=True)
@@ -327,6 +333,7 @@ def download_document_async(
     shared_drive: bool = False,
     max_tentativas: int = LRO_MAX_TENTATIVAS,
     espera: float = LRO_ESPERA,
+    on_progress=None,
 ) -> Path:
     """Exporta um documento grande via `files.download` (operação longa).
 
@@ -345,6 +352,7 @@ def download_document_async(
         shared_drive: acrescentar `supportsAllDrives` à requisição.
         max_tentativas: consultas à operação antes de desistir.
         espera: segundos entre as consultas.
+        on_progress: callback ``(pct, baixados, total)`` por chunk.
 
     Returns:
         Caminho do arquivo gravado.
@@ -379,7 +387,7 @@ def download_document_async(
         headers={},
         body=None,
     )
-    return _download(pedido, destination)
+    return _download(pedido, destination, on_progress=on_progress)
 
 
 def download_to(

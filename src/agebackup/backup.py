@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -78,6 +80,7 @@ EXTENSAO_TEXTO = ".md"
 # Policy now comes from config; keep default for backward compat reference
 MAX_RETRIES_DEFAULT = 3
 RETRY_DELAY = 2.0
+WORKERS_DEFAULT = 4
 
 # Motivo de um arquivo que saiu da listagem, apurado com um files.get por ID:
 #   - 404: sem acesso (movido para fora da pasta compartilhada);
@@ -551,8 +554,22 @@ def _reconstruir_se_possivel(
     return caminho
 
 
+def _chamar_download(func, *args, on_progress=None, **kwargs):
+    """Chama função de download, tolerando assinaturas sem on_progress."""
+    try:
+        return func(*args, on_progress=on_progress, **kwargs)
+    except TypeError as error:
+        if "on_progress" not in str(error):
+            raise
+        return func(*args, **kwargs)
+
+
 def _baixar_uma_vez(
-    service, entrada: FileEntry, destino: Path, shared_drive: bool = False
+    service,
+    entrada: FileEntry,
+    destino: Path,
+    shared_drive: bool = False,
+    on_progress=None,
 ) -> Path:
     """Baixa (ou exporta) o arquivo uma vez, sem repetir por falha temporária.
 
@@ -563,26 +580,55 @@ def _baixar_uma_vez(
     """
     formato = EXPORTABLE.get(entrada.mime_type)
     if not formato:
-        return download_blob(service, entrada.file_id, destino, check_permissions=False)
+        return _chamar_download(
+            download_blob,
+            service,
+            entrada.file_id,
+            destino,
+            check_permissions=False,
+            on_progress=on_progress,
+        )
 
     alvo = _destino_export(destino, formato)
     if entrada.mime_type in LRO_SOMENTE:
-        return download_document_async(
-            service, entrada.file_id, alvo, formato, shared_drive=shared_drive
+        return _chamar_download(
+            download_document_async,
+            service,
+            entrada.file_id,
+            alvo,
+            formato,
+            shared_drive=shared_drive,
+            on_progress=on_progress,
         )
 
     try:
-        return export_document(
-            service, entrada.file_id, alvo, formato, shared_drive=shared_drive
+        return _chamar_download(
+            export_document,
+            service,
+            entrada.file_id,
+            alvo,
+            formato,
+            shared_drive=shared_drive,
+            on_progress=on_progress,
         )
     except ExportTooLargeError:
         return _baixar_nativo_grande(
-            service, entrada, destino, formato, shared_drive=shared_drive
+            service,
+            entrada,
+            destino,
+            formato,
+            shared_drive=shared_drive,
+            on_progress=on_progress,
         )
 
 
 def _baixar_nativo_grande(
-    service, entrada: FileEntry, destino: Path, formato: str, shared_drive: bool = False
+    service,
+    entrada: FileEntry,
+    destino: Path,
+    formato: str,
+    shared_drive: bool = False,
+    on_progress=None,
 ) -> Path:
     """Resolve um nativo que estourou o limite de 10 MB do ``files.export``.
 
@@ -600,12 +646,14 @@ def _baixar_nativo_grande(
     """
     # 1) O melhor resultado: o próprio original editável, sem o limite de 10 MB.
     try:
-        gravado = download_document_async(
+        gravado = _chamar_download(
+            download_document_async,
             service,
             entrada.file_id,
             _destino_export(destino, formato),
             formato,
             shared_drive=shared_drive,
+            on_progress=on_progress,
         )
     except TransientDriveError:
         # Deixa o retry decidir: pode ser só throttling, e o original vale a pena.
@@ -624,8 +672,14 @@ def _baixar_nativo_grande(
     alvo = _destino_export(base, FORMATO_FALLBACK)
     print(f"    export grande demais, repetindo em {alvo.name}", file=sys.stderr)
     try:
-        gravado = export_document(
-            service, entrada.file_id, alvo, FORMATO_FALLBACK, shared_drive=shared_drive
+        gravado = _chamar_download(
+            export_document,
+            service,
+            entrada.file_id,
+            alvo,
+            FORMATO_FALLBACK,
+            shared_drive=shared_drive,
+            on_progress=on_progress,
         )
     except ExportTooLargeError:
         # Nem o PDF coube. Antes de desistir, tenta o editável (API nativa, ou o
@@ -649,6 +703,7 @@ def _baixar_com_retry(
     destino: Path,
     max_retries: int = MAX_RETRIES_DEFAULT,
     shared_drive: bool = False,
+    on_progress=None,
 ) -> Path:
     """Baixa um arquivo, repetindo em falhas temporárias.
 
@@ -659,9 +714,21 @@ def _baixar_com_retry(
     tentativa = 0
     while True:
         try:
-            gravado = _baixar_uma_vez(
-                service, entrada, destino, shared_drive=shared_drive
-            )
+            try:
+                gravado = _baixar_uma_vez(
+                    service,
+                    entrada,
+                    destino,
+                    shared_drive=shared_drive,
+                    on_progress=on_progress,
+                )
+            except TypeError as error:
+                if "on_progress" not in str(error):
+                    raise
+                # Compat com testes/callers antigos que monkeypatcham sem on_progress.
+                gravado = _baixar_uma_vez(
+                    service, entrada, destino, shared_drive=shared_drive
+                )
             _ajustar_mtime(gravado, entrada.modified_time)
             return gravado
         except TransientDriveError:
@@ -900,6 +967,16 @@ def reconstruir_pendentes(
     return reconstruidos, falhas
 
 
+def _formatar_duracao(segundos: float) -> str:
+    """Formata segundos como mm:ss ou h:mm:ss."""
+    segundos = max(0, int(segundos))
+    horas, resto = divmod(segundos, 3600)
+    minutos, segs = divmod(resto, 60)
+    if horas:
+        return f"{horas}:{minutos:02d}:{segs:02d}"
+    return f"{minutos:02d}:{segs:02d}"
+
+
 def _mover_arquivo(
     destino_raiz: Path, anterior: str, alvo: Path, registros: dict[str, Registro]
 ) -> str:
@@ -937,7 +1014,11 @@ def _mover_arquivo(
 
 
 def executar_configurado(
-    config: Config, *, dry_run: bool = False, verbose: bool = False
+    config: Config,
+    *,
+    dry_run: bool = False,
+    verbose: bool = False,
+    workers: int | None = None,
 ) -> Stats:
     """Executa o backup a partir de uma configuração já carregada.
 
@@ -949,7 +1030,15 @@ def executar_configurado(
     if not dry_run:
         destino.mkdir(parents=True, exist_ok=True)
     service = get_service()
-    return executar_backup(service, config, destino, dry_run=dry_run, verbose=verbose)
+    return executar_backup(
+        service,
+        config,
+        destino,
+        dry_run=dry_run,
+        verbose=verbose,
+        workers=workers,
+        service_factory=get_service,
+    )
 
 
 def executar_backup(
@@ -958,6 +1047,8 @@ def executar_backup(
     destino_raiz: Path,
     dry_run: bool = False,
     verbose: bool = False,
+    workers: int | None = None,
+    service_factory=None,
 ) -> Stats:
     """Percorre o Drive e baixa o que mudou.
 
@@ -967,6 +1058,8 @@ def executar_backup(
         destino_raiz: pasta local onde gravar.
         dry_run: apenas listar o que seria baixado, sem gravar.
         verbose: detalhar cada arquivo.
+        workers: quantidade de downloads em paralelo (padrão 4).
+        service_factory: fábrica de cliente Drive por thread (para paralelismo seguro).
 
     Returns:
         Estatísticas da execução.
@@ -980,6 +1073,10 @@ def executar_backup(
         # Uma vez por execução: fecha, comprime e aplica a retenção.
         _rotacionar_logs(config, destino_raiz)
 
+    if workers is None:
+        workers = WORKERS_DEFAULT
+    workers = max(1, int(workers))
+
     registros = manifest_mod.carregar(destino_raiz)
     # Onde cada arquivo já foi gravado. Sem isso, um arquivo que ganhou sufixo
     # para evitar colisão seria baixado de novo a cada execução.
@@ -988,6 +1085,38 @@ def executar_backup(
     }
     ids_vistos: set[str] = set()
     listagem_completa = True
+
+    lock = threading.Lock()
+    pendentes_download: list[tuple[FileEntry, Path, str | None]] = []
+
+    def _log(msg: str, *, err: bool = False) -> None:
+        with lock:
+            print(msg, file=sys.stderr if err else sys.stdout, flush=True)
+
+    def _progresso_factory(nome: str, indice: int, total: int):
+        inicio = time.monotonic()
+        ultimo = 0.0
+
+        def _cb(pct: int, baixados: int | None, total_bytes: int | None) -> None:
+            nonlocal ultimo
+            agora = time.monotonic()
+            if pct < 100 and (agora - ultimo) < 1.5:
+                return
+            ultimo = agora
+            decorrido = max(agora - inicio, 0.1)
+            if baixados and total_bytes and total_bytes > 0:
+                taxa = baixados / decorrido
+                restante = (total_bytes - baixados) / taxa if taxa > 0 else 0
+                msg = (
+                    f"  [{indice}/{total}] {pct:>3}% {formatar_bytes(baixados)}/"
+                    f"{formatar_bytes(total_bytes)} ETA {_formatar_duracao(restante)}  {nome}"
+                )
+            else:
+                restante = (decorrido * (100 - pct) / pct) if pct > 0 else 0
+                msg = f"  [{indice}/{total}] {pct:>3}% ETA {_formatar_duracao(restante)}  {nome}"
+            _log(msg)
+
+        return _cb
 
     try:
         entradas = listar_arquivos(service, folder_id, incluir_compartilhados)
@@ -1065,17 +1194,78 @@ def executar_backup(
                 print(f"  baixaria     {entrada.name} ({formatar_bytes(entrada.size)})")
                 continue
 
-            print(f"  baixando     {entrada.name}...", end="", flush=True)
+            destino = _unique_path(destino)
+            pendentes_download.append((entrada, destino, anterior))
 
-            try:
-                destino = _unique_path(destino)
-                gravado = _baixar_com_retry(
-                    service,
-                    entrada,
-                    destino,
-                    config.retry.attempts,
-                    shared_drive=incluir_compartilhados,
-                )
+    except DriveError as error:
+        # A listagem parou no meio. Não dá para afirmar o que sumiu do Drive.
+        listagem_completa = False
+        stats.falhas += 1
+        categoria, detalhe = falhas_mod.categorizar(error)
+        stats.falhas_registro.append(
+            Falha(nome="<listagem>", categoria=falhas_mod.CAT_LISTAGEM, detalhe=detalhe)
+        )
+        print(f"\r  listagem interrompida: {detalhe.splitlines()[0][:60]}")
+
+    total_downloads = len(pendentes_download)
+
+    if total_downloads:
+        max_workers = max(1, workers)
+        local = threading.local()
+
+        def _service_da_thread():
+            if service_factory is None or max_workers == 1:
+                return service
+            svc = getattr(local, "service", None)
+            if svc is None:
+                svc = service_factory()
+                local.service = svc
+            return svc
+
+        def _baixar_item(indice: int, item: tuple[FileEntry, Path, str | None]):
+            entrada, destino, anterior = item
+            _log(f"  baixando     [{indice}/{total_downloads}] {entrada.name}...")
+            progresso = _progresso_factory(entrada.name, indice, total_downloads)
+            gravado = _baixar_com_retry(
+                _service_da_thread(),
+                entrada,
+                destino,
+                config.retry.attempts,
+                shared_drive=incluir_compartilhados,
+                on_progress=progresso,
+            )
+            return entrada, destino, anterior, gravado
+
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futuros = {
+                pool.submit(_baixar_item, i, item): item
+                for i, item in enumerate(pendentes_download, start=1)
+            }
+            for futuro in as_completed(futuros):
+                entrada, destino, anterior = futuros[futuro]
+                try:
+                    entrada, destino, anterior, gravado = futuro.result()
+                except (
+                    DownloadRestrictedError,
+                    DriveError,
+                    OSError,
+                    ValueError,
+                ) as error:
+                    stats.falhas += 1
+                    categoria, detalhe = falhas_mod.categorizar(error)
+                    stats.falhas_registro.append(
+                        Falha(
+                            nome=entrada.name,
+                            categoria=categoria,
+                            detalhe=detalhe,
+                            drive_id=entrada.file_id,
+                            caminho=caminho_completo(destino),
+                            modificado=entrada.modified_time or "",
+                        )
+                    )
+                    _log(f"  {categoria:<13}{entrada.name}")
+                    continue
+
                 caminho_novo = str(gravado.relative_to(destino_raiz))
                 manifest_mod.registrar(
                     registros,
@@ -1095,7 +1285,7 @@ def executar_backup(
                 # Tipos sem export (ex.: Google Vids) só saem por operação longa.
                 if entrada.mime_type in LRO_SOMENTE:
                     stats.requer_lro += 1
-                print(f"\r  ok           {entrada.name}  ", flush=True)
+                _log(f"  ok           {entrada.name}")
 
                 # Nativo grande demais para exportar: ficou em PDF. Registra
                 # para `--listar-grandes`, sem contar como falha (o backup
@@ -1115,29 +1305,6 @@ def executar_backup(
                             modificado=entrada.modified_time or "",
                         )
                     )
-            except (DownloadRestrictedError, DriveError, OSError, ValueError) as error:
-                stats.falhas += 1
-                categoria, detalhe = falhas_mod.categorizar(error)
-                stats.falhas_registro.append(
-                    Falha(
-                        nome=entrada.name,
-                        categoria=categoria,
-                        detalhe=detalhe,
-                        drive_id=entrada.file_id,
-                        caminho=caminho_completo(destino),
-                        modificado=entrada.modified_time or "",
-                    )
-                )
-                print(f"\r  {categoria:<13}{entrada.name}", flush=True)
-    except DriveError as error:
-        # A listagem parou no meio. Não dá para afirmar o que sumiu do Drive.
-        listagem_completa = False
-        stats.falhas += 1
-        categoria, detalhe = falhas_mod.categorizar(error)
-        stats.falhas_registro.append(
-            Falha(nome="<listagem>", categoria=falhas_mod.CAT_LISTAGEM, detalhe=detalhe)
-        )
-        print(f"\r  listagem interrompida: {detalhe.splitlines()[0][:60]}")
 
     removidos = detectar_removidos(
         destino_raiz, registros, ids_vistos, listagem_completa

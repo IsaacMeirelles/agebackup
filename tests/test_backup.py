@@ -163,7 +163,7 @@ def service():
     _FakeDrive.sumidos = set()
     _FakeDrive.exportar_grande = set()
 
-    srv = http.server.HTTPServer(("127.0.0.1", 0), _FakeDrive)
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _FakeDrive)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
     svc = build(
@@ -180,6 +180,14 @@ def config(tmp_path: Path) -> Config:
         account=AccountConfig(email="u@e.com"),
         backup=BackupConfig(destination=str(tmp_path / "backup")),
     )
+
+
+@pytest.fixture(autouse=True)
+def _workers_sequencial(monkeypatch, request):
+    """O servidor fake + httplib2 não é thread-safe; mantém testes existentes determinísticos."""
+    if request.node.name == "test_backup_baixa_arquivos_em_paralelo":
+        return
+    monkeypatch.setattr("agebackup.backup.WORKERS_DEFAULT", 1)
 
 
 @pytest.fixture(autouse=True)
@@ -318,6 +326,47 @@ def test_backup_baixa_arquivo(service, config, tmp_path):
     assert stats.baixados == 1
     assert stats.falhas == 0
     assert (destino / "doc.txt").read_bytes() == CONTEUDO
+
+
+def test_backup_baixa_arquivos_em_paralelo(service, config, tmp_path, monkeypatch):
+    _FakeDrive.arquivos = [
+        _arquivo("F1", "a.txt"),
+        _arquivo("F2", "b.txt"),
+        _arquivo("F3", "c.txt"),
+    ]
+    destino = tmp_path / "backup"
+
+    vistos = {"concorrentes": 0, "max": 0}
+    lock = threading.Lock()
+    barreira = threading.Barrier(2)
+
+    def lento(service_, entrada, destino_, *, shared_drive=False, on_progress=None):
+        with lock:
+            vistos["concorrentes"] += 1
+            vistos["max"] = max(vistos["max"], vistos["concorrentes"])
+        try:
+            try:
+                barreira.wait(timeout=2)
+            except threading.BrokenBarrierError:
+                pass
+            destino_.parent.mkdir(parents=True, exist_ok=True)
+            destino_.write_bytes(CONTEUDO)
+            return destino_
+        finally:
+            with lock:
+                vistos["concorrentes"] -= 1
+
+    from agebackup import backup as backup_mod
+
+    monkeypatch.setattr(backup_mod, "_baixar_uma_vez", lento)
+
+    stats = executar_backup(service, config, destino, workers=2)
+
+    assert stats.baixados == 3
+    assert (destino / "a.txt").read_bytes() == CONTEUDO
+    assert (destino / "b.txt").read_bytes() == CONTEUDO
+    assert (destino / "c.txt").read_bytes() == CONTEUDO
+    assert vistos["max"] >= 2
 
 
 def test_backup_ignora_arquivo_inalterado(service, config, tmp_path):

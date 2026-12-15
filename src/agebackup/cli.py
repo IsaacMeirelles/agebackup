@@ -183,6 +183,7 @@ def _ajuda() -> int:
         "  Uso: agebackup-backup [opcoes]\n\n"
         "    (sem opcoes)   Executa o backup\n"
         "    --dry-run      Simula, sem gravar nada\n"
+        "    --workers N    Downloads em paralelo (padrao: 4)\n"
         "    -v, --verbose  Mostra o progresso detalhado\n"
         "    --falhas       Mostra o log de falhas\n"
         "    --listar-grandes  Lista os arquivos grandes que ficaram em PDF\n"
@@ -253,6 +254,7 @@ def _parser() -> argumentos.Parser:
     grupo.add_argument("--logs", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("-v", "--verbose", action="store_true")
+    parser.add_argument("--workers", type=argumentos.workers, default=4, metavar="N")
     argumentos.adicionar_versao(parser)
     return parser
 
@@ -312,6 +314,7 @@ def main(argv: list[str] | None = None) -> int:
         f"  Drives   : {'com compartilhados' if config.backup.include_shared_drives else 'apenas o meu'}"
     )
     print(f"  Modo     : {'simulacao (nada sera gravado)' if dry_run else 'real'}")
+    print(f"  Workers  : {args.workers}")
     print(f"  Logs     : {config.logs.pasta(destino)}")
 
     if not dry_run:
@@ -337,7 +340,15 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     print("\n  Consultando o Drive...")
-    stats = executar_backup(service, config, destino, dry_run=dry_run, verbose=verbose)
+    stats = executar_backup(
+        service,
+        config,
+        destino,
+        dry_run=dry_run,
+        verbose=verbose,
+        workers=args.workers,
+        service_factory=get_service,
+    )
 
     _titulo("Resumo")
     print(f"  {stats.resumo()}")
