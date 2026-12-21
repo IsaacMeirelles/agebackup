@@ -37,7 +37,7 @@ Ambiente separado para compilar e validar o código antes de promover:
 | Item | Valor |
 | --- | --- |
 | Diretório | `~/agebackup-teste/` |
-| Código | `git archive HEAD` (`34c8642` — CLIs estritos, rotina empacotada e `--check`), árvore limpa e reproduzível |
+| Código | `git archive HEAD` (`62763d0` — tag `producao-2026-12-4`: roadmap completo, backup paralelo, rotina com destinos FTP e suite real opt-in), árvore limpa e reproduzível |
 | Execução | manual (sem cron) |
 | Configuração | `~/agebackup-teste/agebackup.json` — sem credenciais reais |
 | Destino | `~/agebackup-teste/dados` |
