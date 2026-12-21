@@ -106,6 +106,7 @@ Parâmetros úteis de `agebackup-backup`:
 | `--reconstruir-grandes` | Baixa o original/editável dos grandes já em PDF |
 | `--logs` | Mostra os logs e a política de rotação |
 | `--check` | Confere o backup local contra o manifesto (offline, sem API) |
+| `--workers N` | Downloads em paralelo (padrão: 4) |
 | `--version` | Mostra a versão e sai |
 | `-h`, `--help` | Mostra a ajuda |
 
@@ -191,7 +192,7 @@ destino/
 ## Desenvolvimento
 
 ```bash
-uv run python -m pytest   # 571 testes (nenhum chama a API real)
+uv run python -m pytest   # 631 testes (nenhum chama a API real)
 uv run black .            # formatação
 uv run ruff check .       # lint
 ./packaging/build.sh      # executáveis autônomos (ver packaging/README.md)

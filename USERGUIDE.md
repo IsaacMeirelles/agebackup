@@ -304,6 +304,8 @@ Saída típica:
 | `--reconstruir-grandes` | Baixa o original/editável dos grandes já salvos em PDF |
 | `--logs` | Lista os logs e os arquivos comprimidos |
 | `--check` | Confere o backup local contra o manifesto, sem tocar na API |
+| `--workers N` | Downloads em paralelo (padrão: 4) |
+| `--version` | Mostra a versão e sai |
 | `--help` | Mostra a ajuda do comando |
 
 O comando retorna **código de saída 1** se algum arquivo falhou, 0 caso

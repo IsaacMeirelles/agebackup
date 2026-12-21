@@ -878,6 +878,8 @@ têm tamanho útil no Drive, então nesses casos vale a data de modificação.
 | `--reconstruir-grandes` | Baixa o original/editável dos grandes já em PDF (`files.download`; reconstrução nativa como reserva) |
 | `--logs` | Mostra os logs, a política e os comprimidos |
 | `--check` | Confere o backup local contra o manifesto, sem tocar na API |
+| `--workers N` | Downloads em paralelo (padrão: 4) |
+| `--version` | Mostra a versão e sai |
 | `-h`, `--help` | Mostra a ajuda |
 
 **Código de saída:** `0` se tudo deu certo, `1` se houve falha (ver
@@ -1547,7 +1549,7 @@ Seja claro sobre o que **não** funciona:
 
 ### Sobre a última limitação
 
-Isto é importante: o código está coberto por **571 testes** que rodam contra um
+Isto é importante: o código está coberto por **631 testes** que rodam contra um
 servidor HTTP local emulado, reproduzindo o comportamento da API. O caminho
 real já foi exercitado manualmente (leitura somente, com uma Service Account),
 mas não é coberto pela suíte automatizada.
@@ -1604,7 +1606,7 @@ servidor (pré-requisitos, permissões, Service Account, FTP e `systemd`), veja
 │   ├── setup.py       # tela de configuração
 │   └── verificacao.py # verificação offline de integridade (--check)
 ├── packaging/         # executável autônomo (PyInstaller)
-├── tests/             # 571 testes
+├── tests/             # 631 testes
 ├── USERGUIDE.md        # guia do usuário
 └── .opencode/skills/  # documentação de referência da API
 ```
