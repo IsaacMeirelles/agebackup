@@ -14,8 +14,12 @@ concurrency:
 
 jobs:
   testes:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -36,3 +40,38 @@ jobs:
 
       - name: Pytest
         run: uv run python -m pytest -q
+
+      - name: Compilar binários
+        if: runner.os == 'Windows'
+        run: |
+          uv run pyinstaller --noconfirm --clean --distpath dist --workpath build/pyinstaller packaging/agebackup-gui.spec
+          uv run pyinstaller --noconfirm --clean --distpath dist --workpath build/pyinstaller packaging/agebackup-backup.spec
+          uv run pyinstaller --noconfirm --clean --distpath dist --workpath build/pyinstaller packaging/agebackup-setup.spec
+          uv run pyinstaller --noconfirm --clean --distpath dist --workpath build/pyinstaller packaging/agebackup-compactar.spec
+          uv run pyinstaller --noconfirm --clean --distpath dist --workpath build/pyinstaller packaging/agebackup-enviar.spec
+          uv run pyinstaller --noconfirm --clean --distpath dist --workpath build/pyinstaller packaging/agebackup-rotina.spec
+
+      - name: Smoke
+        if: runner.os == 'Windows'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($b in 'backup','setup','compactar','enviar','rotina') {
+            $exe = "dist/agebackup-$b.exe"
+            if (-not (Test-Path $exe)) { throw "falta $exe" }
+            & $exe --help
+            & $exe --version
+          }
+          if (-not (Test-Path 'dist/agebackup-gui.exe')) { throw 'falta dist/agebackup-gui.exe' }
+          Write-Host "Smoke: 5 CLIs com --help/--version OK; GUI presente"
+
+      - name: Status (só setup)
+        if: runner.os == 'Windows'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = & 'dist/agebackup-setup.exe' --status 2>&1
+          $code = $LASTEXITCODE
+          Write-Host ($out -join "`n")
+          if ($code -ne 0) { throw "agebackup-setup --status exit=$code" }
+          # A GUI não é executada: main() não lê argv (abriria a janela Tk) e
+          # o runner não tem display — a CI de 631 testes já valida os módulos
+          # agebackup.gui.* por import.
