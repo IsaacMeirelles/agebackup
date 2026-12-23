@@ -6,6 +6,7 @@ O foco é o `_perguntar`, que precisa distinguir "campo obrigatório" de
 
 import io
 import json
+import sys
 from pathlib import Path
 from unittest import mock
 
@@ -408,6 +409,10 @@ class TestConfigurarContaServiceAccount:
         assert form.service_account_key_path == str(self._protegida(chave))
         assert form.email == "sa@projeto.iam.gserviceaccount.com"
 
+    @pytest.mark.skipif(
+        sys.platform == "win32",
+        reason="permissoes POSIX nao se aplicam no Windows",
+    )
     def test_chave_e_copiada_para_o_config_dir_com_permissao_restrita(self, tmp_path):
         chave = self._chave(tmp_path)
 

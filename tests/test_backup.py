@@ -4,6 +4,7 @@ import http.server
 import json
 import os
 import re
+import sys
 import threading
 import urllib.parse
 from datetime import UTC, datetime
@@ -662,6 +663,9 @@ def test_backup_contabiliza_falha_sem_parar(service, config, tmp_path):
     assert len(stats.erros) == 2
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="chmod nao restringe escrita em NTFS"
+)
 def test_backup_erro_local_e_registrado(service, config, tmp_path):
     _FakeDrive.arquivos = [_arquivo()]
     destino = tmp_path / "backup"

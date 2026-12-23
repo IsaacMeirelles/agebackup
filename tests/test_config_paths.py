@@ -2,10 +2,16 @@
 
 import json
 import stat
+import sys
+
+import pytest
 
 from agebackup import config_paths
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="permissoes POSIX nao se aplicam no Windows"
+)
 def test_migracao_e_atomica_e_restrita(tmp_path, monkeypatch):
     legado_dir = tmp_path / "legado"
     legado_dir.mkdir()

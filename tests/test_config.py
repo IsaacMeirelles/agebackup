@@ -1,6 +1,7 @@
 """Testes da tela de configuração."""
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -137,6 +138,9 @@ def test_login_falha_quando_codigo_diferente_de_zero(monkeypatch):
         config_mod.login()
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="permissoes POSIX nao se aplicam no Windows"
+)
 def test_save_cria_arquivo_com_permissao_restrita(home_isolado):
     config = Config(
         account=AccountConfig(email="u@e.com"),
@@ -266,6 +270,9 @@ def test_status_marca_chave_ausente(tmp_path):
     assert config_mod.status()["chave_presente"] is False
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="permissoes POSIX nao se aplicam no Windows"
+)
 def test_proteger_chave_copia_para_config_dir_com_0600(home_isolado, tmp_path):
     original = tmp_path / "fora.json"
     original.write_text("{}", encoding="utf-8")
@@ -280,6 +287,9 @@ def test_proteger_chave_copia_para_config_dir_com_0600(home_isolado, tmp_path):
     assert original.exists()  # não remove a original
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="permissoes POSIX nao se aplicam no Windows"
+)
 def test_proteger_chave_que_ja_esta_no_config_dir_so_ajusta_permissao(home_isolado):
     config_mod.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     chave = config_mod.CONFIG_DIR / "chave.json"
