@@ -92,6 +92,11 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          trap {
+            Write-Host "::error::falha no passo Windows: $($_.Exception.Message)"
+            Write-Host "::error::stack: $($_.ScriptStackTrace)"
+            exit 1
+          }
           $tag = "${{ github.event.inputs.tag || github.ref_name }}"
           $versao = $tag -replace '^v', ''
           $staging = "dist/agebackup-$versao-windows-x64"
@@ -100,7 +105,7 @@ jobs:
           foreach ($b in 'gui','backup','setup','compactar','enviar','rotina') {
             Copy-Item "dist/agebackup-$b.exe" "$staging/"
           }
-          Copy-Item README.md USERGUIDE.md DEPLOY.md REQUISITOS.md "$staging/"
+          Copy-Item -Path README.md,USERGUIDE.md,DEPLOY.md,REQUISITOS.md -Destination "$staging/"
           # SHA256SUMS em formato HASH<space><space>nome (compatível com sha256sum)
           $lines = foreach ($f in (Get-ChildItem $staging -File -Filter *.exe)) {
             $h = (Get-FileHash -Algorithm SHA256 -Path $f.FullName).Hash.ToLower()
