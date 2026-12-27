@@ -58,8 +58,19 @@ jobs:
           foreach ($b in 'backup','setup','compactar','enviar','rotina') {
             $exe = "dist/agebackup-$b.exe"
             if (-not (Test-Path $exe)) { throw "falta $exe" }
-            & $exe --help
-            & $exe --version
+            $saida_ajuda = & $exe --help 2>&1
+            if ($LASTEXITCODE -ne 0) { throw "$exe --help exit=$LASTEXITCODE" }
+            if (-not ("$saida_ajuda".Contains("agebackup-$b"))) {
+              throw "$exe --help sem identificacao"
+            }
+            if (-not ("$saida_ajuda".Contains("--version"))) {
+              throw "$exe --help sem --version"
+            }
+            $saida_versao = & $exe --version 2>&1
+            if ($LASTEXITCODE -ne 0) { throw "$exe --version exit=$LASTEXITCODE" }
+            if (-not (("$saida_versao").Trim() -match "^agebackup-$b \d+\.\d+\.\d+$")) {
+              throw "$exe --version inesperado: $saida_versao"
+            }
           }
           if (-not (Test-Path 'dist/agebackup-gui.exe')) { throw 'falta dist/agebackup-gui.exe' }
           Write-Host "Smoke: 5 CLIs com --help/--version OK; GUI presente"

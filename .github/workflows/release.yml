@@ -114,10 +114,27 @@ jobs:
           Set-Content -Path "dist/agebackup-$versao-windows-x64.zip.sha256" -Value "$zh  agebackup-$versao-windows-x64.zip" -Encoding ascii
           # Smoke: 5 CLIs (a GUI é Tkinter e não lê argv) + status
           foreach ($b in 'backup','setup','compactar','enviar','rotina') {
-            & "dist/agebackup-$b.exe" --version
+            $exe = "dist/agebackup-$b.exe"
+            if (-not (Test-Path $exe)) { throw "falta $exe" }
+            $saida_ajuda = & $exe --help 2>&1
+            if ($LASTEXITCODE -ne 0) { throw "$exe --help exit=$LASTEXITCODE" }
+            if (-not ("$saida_ajuda".Contains("agebackup-$b"))) {
+              throw "$exe --help sem identificacao"
+            }
+            if (-not ("$saida_ajuda".Contains("--version"))) {
+              throw "$exe --help sem --version"
+            }
+            $saida_versao = & $exe --version 2>&1
+            if ($LASTEXITCODE -ne 0) { throw "$exe --version exit=$LASTEXITCODE" }
+            if (-not (("$saida_versao").Trim() -match "^agebackup-$b \d+\.\d+\.\d+$")) {
+              throw "$exe --version inesperado: $saida_versao"
+            }
           }
           if (-not (Test-Path 'dist/agebackup-gui.exe')) { throw 'falta agebackup-gui.exe' }
-          & "dist/agebackup-setup.exe" --status
+          $saida_status = & "dist/agebackup-setup.exe" --status 2>&1
+          $codigo_status = $LASTEXITCODE
+          Write-Host ("$saida_status")
+          if ($codigo_status -ne 0) { throw "agebackup-setup --status exit=$codigo_status" }
       - name: Upload artefatos
         uses: actions/upload-artifact@v4
         with:
