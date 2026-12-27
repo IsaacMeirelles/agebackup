@@ -39,38 +39,7 @@ jobs:
         run: uv run black --check src tests
 
       - name: Pytest
-        run: uv run python -m pytest -q --junitxml=pytest-junit.xml
-
-      - name: Publicar falhas do Pytest
-        if: failure() && runner.os == 'Windows'
-        shell: python
-        run: |
-          import xml.etree.ElementTree as ET
-          from pathlib import Path
-
-          arquivo = Path("pytest-junit.xml")
-          if not arquivo.exists():
-              raise SystemExit(0)
-
-          falhas = []
-          for caso in ET.parse(arquivo).iter("testcase"):
-              for tipo in ("failure", "error"):
-                  for no in caso.findall(tipo):
-                      linhas = (no.get("message") or "").strip().splitlines()
-                      resumo = linhas[0] if linhas else ""
-                      falhas.append(
-                          f"{caso.get('classname')}::{caso.get('name')} "
-                          f"[{tipo}] {resumo}"
-                      )
-
-          if falhas:
-              texto = "\n".join(falhas)[:6000]
-              texto = (
-                  texto.replace("%", "%25")
-                  .replace("\r", "%0D")
-                  .replace("\n", "%0A")
-              )
-              print(f"::error::{texto}")
+        run: uv run python -m pytest -q
 
       - name: Compilar binários
         if: runner.os == 'Windows'
