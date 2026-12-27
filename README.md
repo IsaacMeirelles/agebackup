@@ -89,7 +89,9 @@ os dois já funcionam.
 
 No Windows, baixe o `.zip`, extraia e execute `agebackup-setup.exe` uma vez por
 conta; para backups periódicos, agende o `agebackup-rotina.exe` no **Agendador
-de Tarefas** (Task Scheduler).
+de Tarefas** (Task Scheduler). Cada execução do `agebackup-setup.exe` também
+grava tudo o que apareceu na tela em `agebackup-setup.log`, ao lado do
+executável — se a janela fechar ou o assistente cancelar, o motivo está lá.
 
 Os binários Linux são compilados no Ubuntu mais recente do GitHub Actions e os
 do Windows no `windows-latest`. Para outra arquitetura Linux ou uma glibc mais
