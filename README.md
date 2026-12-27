@@ -78,8 +78,14 @@ uv sync
 
 As versões publicadas ficam em
 [github.com/IsaacMeirelles/agebackup/releases](https://github.com/IsaacMeirelles/agebackup/releases).
-Cada release inclui os seis executáveis para **Linux x86_64**, um pacote
-`.tar.gz` com a documentação e os arquivos `SHA256SUMS`/`.sha256`.
+Cada release inclui os seis executáveis para **Linux x86_64** e **Windows x64**,
+um pacote `.tar.gz` (Linux) ou `.zip` (Windows) com a documentação e os arquivos
+`SHA256SUMS`/`.sha256` de cada. No Windows, os `.exe` sem assinatura disparam o
+SmartScreen; confirmar "Executar assim mesmo" após o primeiro download.
+O `agebackup-setup` no Windows não encontra o ADC do gcloud nativo (o gcloud
+Windows grava em `%APPDATA%`, e o AgeBackup procura em `~/.config/gcloud/`);
+use **service account** (chave JSON) ou **ADC já cifrado** no `agebackup.json` —
+os dois já funcionam.
 
 Os binários são compilados no Ubuntu mais recente do GitHub Actions. Para outra
 arquitetura ou uma glibc mais antiga, recompile com `./packaging/build.sh`.
