@@ -29,7 +29,7 @@ def _com_data(caminho, selo: str = SELO_ANTERIOR):
 
 
 def _escrever(caminho, texto="linha\n", selo: str = SELO_ANTERIOR):
-    caminho.write_text(texto, encoding="utf-8")
+    caminho.write_text(texto, encoding="utf-8", newline="\n")
     _com_data(caminho, selo)
 
 
