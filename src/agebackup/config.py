@@ -497,7 +497,7 @@ def ajustar_pasta_logs(valor: object) -> str:
         return ""
 
     caminho = Path(bruto)
-    if caminho.is_absolute() or ".." in caminho.parts:
+    if caminho.anchor or ".." in caminho.parts:
         return LOGS_PADRAO
     return str(caminho)
 

@@ -156,7 +156,7 @@ def _arquivos_locais(destino: Path) -> set[str]:
             f"{FALHAS_NAME}."
         ):
             continue
-        encontrados.add(str(caminho.relative_to(destino)))
+        encontrados.add(caminho.relative_to(destino).as_posix())
 
     return encontrados
 

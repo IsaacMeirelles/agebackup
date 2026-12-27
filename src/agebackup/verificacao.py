@@ -109,7 +109,7 @@ def verificar(destino: Path) -> ResultadoCheck:
 
     caminhos_registrados = set(registros)
     irmas = {
-        str(irma.relative_to(destino))
+        irma.relative_to(destino).as_posix()
         for caminho in registros
         for irma in companheiras(destino / caminho)
     }
@@ -119,11 +119,11 @@ def verificar(destino: Path) -> ResultadoCheck:
             continue
         nome = arquivo.name
         if nome.endswith(SUFIXO_TMP):
-            resultado.tmp_orfaos.append(str(arquivo.relative_to(destino)))
+            resultado.tmp_orfaos.append(arquivo.relative_to(destino).as_posix())
             continue
         if _interno(nome):
             continue
-        caminho = str(arquivo.relative_to(destino))
+        caminho = arquivo.relative_to(destino).as_posix()
         if caminho in caminhos_registrados or caminho in irmas:
             continue
         resultado.fora_do_manifesto.append(caminho)

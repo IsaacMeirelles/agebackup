@@ -421,7 +421,7 @@ def compactar(
                     relativo = arquivo.relative_to(origem)
                     pacote.add(
                         arquivo,
-                        arcname=str(Path(origem.name) / relativo),
+                        arcname=(Path(origem.name) / relativo).as_posix(),
                         filter=_sem_temporarios,
                     )
             else:

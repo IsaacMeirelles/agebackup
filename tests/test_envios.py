@@ -100,7 +100,7 @@ def test_de_resultado_ok():
     registro = de_resultado(resultado, "/2026/10")
 
     assert registro.status == envios_mod.STATUS_OK
-    assert registro.caminho == "/backup/a.tar.gz"
+    assert Path(registro.caminho) == Path("/backup/a.tar.gz").resolve()
     assert registro.conferencia == "tamanho"
 
 
@@ -123,4 +123,4 @@ def test_de_resultado_sem_arquivo_usa_fallback():
     registro = de_resultado(_Resultado(), pasta_remota="/x", arquivo="/tmp/a.log")
 
     assert registro.arquivo == "a.log"
-    assert registro.caminho == "/tmp/a.log"
+    assert Path(registro.caminho) == Path("/tmp/a.log").resolve()

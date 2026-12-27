@@ -889,7 +889,7 @@ def test_backup_grava_log_de_falhas(service, config, tmp_path):
     assert log.exists()
     assert "a.txt" in log.read_text(encoding="utf-8")
     linha = falhas_mod.ler(destino / "logs")[0]
-    assert linha["caminho"].endswith("/a.txt")
+    assert Path(linha["caminho"]) == (destino / "a.txt").resolve()
     assert linha["modificado"] != ""
 
 

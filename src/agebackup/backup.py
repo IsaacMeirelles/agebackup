@@ -1002,7 +1002,7 @@ def _mover_arquivo(
     for irmã in companheiras(origem):
         if not irmã.is_file():
             continue
-        if str(irmã.relative_to(destino_raiz)) in registros:
+        if irmã.relative_to(destino_raiz).as_posix() in registros:
             continue
         resto = irmã.name[len(base_antiga.name) :]
         destino_irma = base_nova.with_name(f"{base_nova.name}{resto}")
@@ -1010,7 +1010,7 @@ def _mover_arquivo(
             continue
         os.replace(irmã, destino_irma)
 
-    return str(alvo.relative_to(destino_raiz))
+    return alvo.relative_to(destino_raiz).as_posix()
 
 
 def executar_configurado(
@@ -1153,7 +1153,7 @@ def executar_backup(
                 ):
                     base = _sem_extensao_export(destino, formato)
                     alvo = base.with_name(base.name + ext_fallback)
-                caminho_novo = str(alvo.relative_to(destino_raiz))
+                caminho_novo = alvo.relative_to(destino_raiz).as_posix()
 
                 if anterior and anterior != caminho_novo:
                     if alvo.exists():
@@ -1266,7 +1266,7 @@ def executar_backup(
                     _log(f"  {categoria:<13}{entrada.name}")
                     continue
 
-                caminho_novo = str(gravado.relative_to(destino_raiz))
+                caminho_novo = gravado.relative_to(destino_raiz).as_posix()
                 manifest_mod.registrar(
                     registros,
                     caminho_novo,
