@@ -92,7 +92,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $tag = ${{ github.event.inputs.tag || github.ref_name }}
+          $tag = "${{ github.event.inputs.tag || github.ref_name }}"
           $versao = $tag -replace '^v', ''
           $staging = "dist/agebackup-$versao-windows-x64"
           Remove-Item -Recurse -Force $staging -ErrorAction SilentlyContinue
