@@ -87,8 +87,13 @@ Windows grava em `%APPDATA%`, e o AgeBackup procura em `~/.config/gcloud/`);
 use **service account** (chave JSON) ou **ADC já cifrado** no `agebackup.json` —
 os dois já funcionam.
 
-Os binários são compilados no Ubuntu mais recente do GitHub Actions. Para outra
-arquitetura ou uma glibc mais antiga, recompile com `./packaging/build.sh`.
+No Windows, baixe o `.zip`, extraia e execute `agebackup-setup.exe` uma vez por
+conta; para backups periódicos, agende o `agebackup-rotina.exe` no **Agendador
+de Tarefas** (Task Scheduler).
+
+Os binários Linux são compilados no Ubuntu mais recente do GitHub Actions e os
+do Windows no `windows-latest`. Para outra arquitetura Linux ou uma glibc mais
+antiga, recompile com `./packaging/build.sh`.
 
 ## Uso
 
