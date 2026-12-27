@@ -83,6 +83,13 @@ jobs:
           $code = $LASTEXITCODE
           Write-Host ($out -join "`n")
           if ($code -ne 0) { throw "agebackup-setup --status exit=$code" }
+          # O executavel congelado registra a execucao em agebackup-setup.log
+          # junto ao exe; confere que o log existe e tem conteudo real.
+          $log = 'dist/agebackup-setup.log'
+          if (-not (Test-Path $log)) { throw "log do setup nao criado: $log" }
+          if (-not ((Get-Content $log -Raw).Contains('Estado atual'))) {
+            throw "log do setup sem o conteudo do --status"
+          }
           # A GUI não é executada: main() não lê argv (abriria a janela Tk) e
           # o runner não tem display — a CI de 631 testes já valida os módulos
           # agebackup.gui.* por import.

@@ -140,6 +140,13 @@ jobs:
           $codigo_status = $LASTEXITCODE
           Write-Host ("$saida_status")
           if ($codigo_status -ne 0) { throw "agebackup-setup --status exit=$codigo_status" }
+          # O executavel congelado registra a execucao em agebackup-setup.log
+          # junto ao exe; confere que o log existe e tem conteudo real.
+          $log = 'dist/agebackup-setup.log'
+          if (-not (Test-Path $log)) { throw "log do setup nao criado: $log" }
+          if (-not ((Get-Content $log -Raw).Contains('Estado atual'))) {
+            throw "log do setup sem o conteudo do --status"
+          }
       - name: Upload artefatos
         uses: actions/upload-artifact@v4
         with:
