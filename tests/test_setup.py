@@ -14,7 +14,13 @@ import pytest
 
 from agebackup import config as config_mod
 from agebackup import setup
-from agebackup.config import AccountConfig, BackupConfig, Config, LogConfig
+from agebackup.config import (
+    AccountConfig,
+    BackupConfig,
+    Config,
+    ConfigError,
+    LogConfig,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -596,3 +602,89 @@ class TestMostrarStatus:
 
         assert "autenticada  : sim" in texto
         assert "ausente" not in texto
+
+
+# ---------------------------------------------------------------------------
+# Log do executável agebackup-setup.exe
+# ---------------------------------------------------------------------------
+
+
+class TestLogSetupExe:
+    def _preparar_exe(self, tmp_path, monkeypatch, argv=("agebackup-setup.exe",)):
+        exe = tmp_path / "agebackup-setup.exe"
+        monkeypatch.setattr(sys, "frozen", True, raising=False)
+        monkeypatch.setattr(sys, "executable", str(exe))
+        monkeypatch.setattr(sys, "argv", list(argv))
+        return exe.parent / "agebackup-setup.log"
+
+    def test_exe_grava_saida_no_log_ao_lado_do_executavel(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        log = self._preparar_exe(
+            tmp_path, monkeypatch, ("agebackup-setup.exe", "--help")
+        )
+
+        codigo = setup.main(["--help"])
+
+        assert codigo == 0
+        capsys.readouterr()
+        assert log.exists()
+        texto = log.read_text(encoding="utf-8")
+        assert "Uso: agebackup-setup" in texto
+        assert "--version" in texto
+
+    def test_exe_registra_excecao_nao_tratada_com_traceback(
+        self, tmp_path, monkeypatch
+    ):
+        log = self._preparar_exe(tmp_path, monkeypatch)
+
+        def explodir():
+            raise RuntimeError("falha na inicializacao")
+
+        monkeypatch.setattr(setup, "wizard", explodir)
+
+        with pytest.raises(RuntimeError, match="falha na inicializacao"):
+            setup.main([])
+
+        texto = log.read_text(encoding="utf-8")
+        assert "Traceback (most recent call last)" in texto
+        assert "RuntimeError: falha na inicializacao" in texto
+
+    def test_exe_registra_configuracao_invalida(self, tmp_path, monkeypatch, capsys):
+        log = self._preparar_exe(tmp_path, monkeypatch)
+
+        def config_quebrada():
+            raise ConfigError("json invalido")
+
+        monkeypatch.setattr(config_mod, "load", config_quebrada)
+
+        codigo = setup.main(["--status"])
+
+        assert codigo == 1
+        assert "configuração inválida: json invalido" in capsys.readouterr().err
+        assert "configuração inválida: json invalido" in log.read_text(encoding="utf-8")
+
+    def test_cancelamento_mostra_o_caminho_do_log(self, tmp_path, monkeypatch, capsys):
+        log = self._preparar_exe(tmp_path, monkeypatch)
+        monkeypatch.setattr(setup, "wizard", setup._pular)
+
+        with pytest.raises(SystemExit) as erro:
+            setup.main([])
+
+        assert erro.value.code == 0
+        saida = capsys.readouterr().out
+        assert "Configuração cancelada" in saida
+        assert str(log) in saida
+        texto = log.read_text(encoding="utf-8")
+        assert "Configuração cancelada" in texto
+        assert str(log) in texto
+
+    def test_execucao_sem_frozen_nao_cria_log(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.delattr(sys, "frozen", raising=False)
+        monkeypatch.setattr(sys, "executable", str(tmp_path / "agebackup-setup"))
+        monkeypatch.setattr(sys, "argv", ["agebackup-setup", "--help"])
+
+        assert setup.main(["--help"]) == 0
+
+        capsys.readouterr()
+        assert not (tmp_path / "agebackup-setup.log").exists()

@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import json
 import sys
+import traceback
+from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
-from agebackup import argumentos
+from agebackup import __version__, argumentos
 from agebackup import config as config_mod
 from agebackup.config import (
     AUTH_ADC,
@@ -29,6 +32,94 @@ SEPARADOR = "=" * 62
 
 # Digitado num campo que já tem valor, limpa o campo em vez de substituí-lo.
 LIMPAR = "-"
+
+# Arquivo de diagnóstico criado junto ao executável (agebackup-setup.exe).
+LOG_NOME = "agebackup-setup.log"
+
+
+class _Tee:
+    """Espelha a saída do terminal para o arquivo de log."""
+
+    def __init__(self, fluxo, arquivo):
+        self._fluxo = fluxo
+        self._arquivo = arquivo
+
+    def write(self, texto: str) -> int:
+        try:
+            self._arquivo.write(texto)
+            self._arquivo.flush()
+        except OSError:
+            pass
+        if self._fluxo is None:
+            return len(texto)
+        return self._fluxo.write(texto)
+
+    def flush(self) -> None:
+        try:
+            self._arquivo.flush()
+        except OSError:
+            pass
+        if self._fluxo is not None:
+            self._fluxo.flush()
+
+    def isatty(self) -> bool:
+        return bool(self._fluxo is not None and self._fluxo.isatty())
+
+    def fileno(self) -> int:
+        if self._fluxo is None:
+            raise OSError("fluxo sem descritor")
+        return self._fluxo.fileno()
+
+    def __getattr__(self, nome):
+        return getattr(self._fluxo, nome)
+
+
+def _caminho_log() -> Path | None:
+    """Caminho do log quando rodando pelo executável congelado."""
+    if not getattr(sys, "frozen", False):
+        return None
+    return Path(sys.executable).resolve().parent / LOG_NOME
+
+
+@contextmanager
+def _log_execucao():
+    """Registra a execução do setup em ``agebackup-setup.log`` junto ao exe.
+
+    Só vale para o executável (``sys.frozen``): em desenvolvimento a saída
+    continua apenas no terminal.
+    """
+    caminho = _caminho_log()
+    if caminho is None:
+        yield None
+        return
+
+    try:
+        arquivo = caminho.open("a", encoding="utf-8", errors="replace", newline="\n")
+    except OSError:
+        yield None
+        return
+
+    try:
+        arquivo.write(f"\n{'=' * 62}\n")
+        arquivo.write(
+            f"AgeBackup setup {__version__} - "
+            f"{datetime.now().astimezone().isoformat(timespec='seconds')}\n"
+        )
+        arquivo.write(f"Executavel: {sys.executable}\n")
+        arquivo.write(f"Diretorio: {Path.cwd()}\n")
+        arquivo.write(f"Argumentos: {sys.argv[1:]}\n")
+        arquivo.write(f"Python: {sys.version.split()[0]}\n")
+        arquivo.flush()
+
+        stdout_original, stderr_original = sys.stdout, sys.stderr
+        sys.stdout = _Tee(stdout_original, arquivo)
+        sys.stderr = _Tee(stderr_original, arquivo)
+        try:
+            yield arquivo
+        finally:
+            sys.stdout, sys.stderr = stdout_original, stderr_original
+    finally:
+        arquivo.close()
 
 
 def configurar_logs(existente: LogConfig) -> LogConfig:
@@ -187,6 +278,9 @@ def _perguntar_bool(pergunta: str, padrao: bool) -> bool:
 
 def _pular() -> None:
     print("\n  Configuração cancelada. Nada foi alterado.")
+    caminho = _caminho_log()
+    if caminho is not None:
+        print(f"  Log: {caminho}")
     raise SystemExit(0)
 
 
@@ -697,12 +791,25 @@ def main(argv: list[str] | None = None) -> int:
     """Ponto de entrada da tela de configuração.
 
     Configuração corrompida deve virar mensagem amigável, não traceback.
+    No executável, toda a execução também é registrada em
+    ``agebackup-setup.log`` junto ao ``agebackup-setup.exe``.
     """
-    try:
-        return _main(argv)
-    except ConfigError as error:
-        print(f"\n  ERRO: configuração inválida: {error}", file=sys.stderr)
-        return 1
+    with _log_execucao() as log:
+        try:
+            return _main(argv)
+        except ConfigError as error:
+            print(f"\n  ERRO: configuração inválida: {error}", file=sys.stderr)
+            return 1
+        except SystemExit as error:
+            if log is not None:
+                log.write(f"\n[setup] encerrado com codigo {error.code}\n")
+                log.flush()
+            raise
+        except BaseException:
+            if log is not None:
+                traceback.print_exc(file=log)
+                log.flush()
+            raise
 
 
 def _main(argv: list[str] | None = None) -> int:
