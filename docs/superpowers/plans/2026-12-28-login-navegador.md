@@ -263,7 +263,7 @@ Expected: tudo verde (inclui os testes de wizard existentes com mocks atualizado
 - [ ] **Step 5: commit**
 
 ```bash
-git add src/agebackup/setup.py tests/test_setup.py
+git add src/agebackup/config.py src/agebackup/setup.py tests/test_setup.py
 git commit -m "feat: assistente entra com conta Google pelo navegador"
 git push origin main
 ```
