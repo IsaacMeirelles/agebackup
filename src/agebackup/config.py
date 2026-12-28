@@ -47,6 +47,12 @@ CLOUD_PLATFORM_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
 AUTH_ADC = "adc"
 AUTH_SERVICE_ACCOUNT = "service_account"
 
+# Cliente OAuth "Desktop app" do projeto (console do GCP). O secret de um app
+# instalado é público por definição (documentação do Google). Enquanto vazio,
+# o assistente pergunta ao usuário e grava em account.oauth_client_id/secret.
+OAUTH_CLIENT_ID = ""
+OAUTH_CLIENT_SECRET = ""
+
 # Política de retry para falhas temporárias ao baixar
 RETRY_PADRAO = 3
 RETRY_MINIMO = 1
@@ -717,6 +723,67 @@ def login(scopes: list[str] | None = None) -> bool:
         )
 
     return adc_present()
+
+
+def login_navegador(
+    scopes: list[str] | None = None,
+    client_id: str | None = None,
+    client_secret: str | None = None,
+) -> dict:
+    """Faz o login OAuth no navegador, sem depender da gcloud CLI.
+
+    Monta o fluxo de aplicativo instalado com o cliente OAuth recebido (ou,
+    na falta dele, com as constantes embutidas), abre o navegador para o
+    usuário autorizar e devolve o JSON ``authorized_user`` da credencial —
+    sem o token de curta duração, só com o que precisa ser guardado.
+    """
+    cid = client_id or OAUTH_CLIENT_ID
+    csec = client_secret or OAUTH_CLIENT_SECRET
+    if not cid or not csec:
+        raise ConfigError(
+            "Login no navegador indisponível: cliente OAuth não configurado."
+        )
+
+    # Mesmos escopos do fluxo gcloud usado pelo assistente: leitura do Drive,
+    # APIs de reconstrução e cloud-platform.
+    scope_list = list(scopes or [READONLY_SCOPE])
+    for scope in SCOPES_RECONSTRUCAO:
+        if scope not in scope_list:
+            scope_list.append(scope)
+    if CLOUD_PLATFORM_SCOPE not in scope_list:
+        scope_list.append(CLOUD_PLATFORM_SCOPE)
+
+    from google_auth_oauthlib.flow import InstalledAppFlow
+
+    fluxo = InstalledAppFlow.from_client_config(
+        {
+            "installed": {
+                "client_id": cid,
+                "client_secret": csec,
+                "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+                "token_uri": "https://oauth2.googleapis.com/token",
+                "redirect_uris": ["http://localhost"],
+            }
+        },
+        scopes=scope_list,
+    )
+    try:
+        credenciais = fluxo.run_local_server(
+            port=0,
+            timeout_seconds=600,
+            authorization_prompt_message=(
+                "Abra este endereco no navegador para autorizar o AgeBackup:\n  {url}"
+            ),
+            success_message="Autorizado. Pode fechar esta aba.",
+        )
+    except Exception as error:
+        raise ConfigError(
+            f"O login no navegador falhou: {describe_error(error)}"
+        ) from error
+
+    dados = json.loads(credenciais.to_json())
+    dados.pop("token", None)
+    return dados
 
 
 def build_credentials(
