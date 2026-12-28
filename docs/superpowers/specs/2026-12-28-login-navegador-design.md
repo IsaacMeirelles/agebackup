@@ -60,21 +60,32 @@ gcloud — em qualquer máquina (Windows, Linux, WSL).
 ## Decisões (como fica)
 
 - Nova função em `src/agebackup/config.py`, junto de `login()`:
-  `login_navegador(scopes)` — monta `InstalledAppFlow` com as constantes do
-  client, roda `run_local_server(port=0)` com mensagens em PT, devolve o JSON
-  da credencial.
+  `login_navegador(scopes, client_id=None, client_secret=None)` — monta
+  `InstalledAppFlow` com o cliente OAuth recebido (ou, na falta dele, com as
+  constantes embutidas), roda `run_local_server(port=0)` com mensagens em PT,
+  devolve o JSON da credencial.
+- Resolução do cliente OAuth, em ordem: **constantes embutidas** →
+  **`account.oauth_client_id`/`oauth_client_secret` salvos no agebackup.json** →
+  **pergunta ao usuário** (com instruções de criação: console do GCP →
+  Credenciais → ID do cliente OAuth → tipo "App para computador").
+- O cliente digitado é armazenado em `account.oauth_client_id/secret` (texto
+  plano — o secret de app instalado é público por definição, documentação do
+  Google) junto com o login bem-sucedido; execuções seguintes não perguntam de
+  novo. Falha de login não persiste nada.
+- Falha de login com cliente do usuário oferece "digitar outro cliente e
+  tentar de novo" antes de voltar ao menu.
 - `_configurar_adc` em `setup.py` reescrito: sem exigir gcloud; imprime a URL e
   tenta abrir o navegador; em qualquer falha, mensagem + retorno ao menu de
   método (nada de `SystemExit`).
 - Menu: "1) Login no navegador (conta Google)".
 - Reuso de credencial existente (ADC cifrado ou arquivo do gcloud) segue como
   hoje, com o mesmo prompt "Fazer login novamente?".
-- Sem client ID configurado (constantes vazias): mensagem clara dizendo para
-  usar a opção 2 (Service Account).
 
 ## Em aberto (só o operador resolve)
 
-- Criar o OAuth client e enviar `client_id`/`client_secret`:
+- **Opcional** (não bloqueia mais): criar o OAuth client e enviar
+  `client_id`/`client_secret` para virar as constantes embutidas — dispensaria
+  a pergunta na primeira execução. Sem ele, o assistente pergunta e grava:
   console.cloud.google.com → projeto do AgeBackup → APIs e Serviços →
   Credenciais → Criar credenciais → ID do cliente OAuth → tipo **App para
   computador (Desktop)** → nome "AgeBackup". A tela de consentimento já existe;
