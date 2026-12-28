@@ -113,6 +113,11 @@ class AccountConfig:
     # Perguntar "usar a configuração existente?" ao abrir o assistente.
     # Depois de uma autenticação bem-sucedida o usuário pode desligar isso.
     ask_reuse: bool = True
+    # Cliente OAuth "Desktop app" fornecido pelo usuário no assistente.
+    # O secret de um app instalado é público por definição (documentação
+    # do Google), por isso fica em texto plano.
+    oauth_client_id: str = ""
+    oauth_client_secret: str = ""
 
     def chave_presente(self) -> bool:
         """True se a credencial necessária existe.

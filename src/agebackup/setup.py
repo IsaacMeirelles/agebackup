@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from agebackup import __version__, argumentos
+from agebackup import __version__, argumentos, crypto_ftp
 from agebackup import config as config_mod
 from agebackup.config import (
     AUTH_ADC,
@@ -370,12 +370,19 @@ class AuthForm:
     `auth_method` vale "manter" quando o usuário escolheu continuar com as
     credenciais já gravadas, ou AUTH_ADC / AUTH_SERVICE_ACCOUNT quando escolheu
     (re)autenticar de outra forma.
+
+    `adc_json` é o JSON `authorized_user` do login no navegador; `oauth_client_id`
+    e `oauth_client_secret` são o cliente OAuth usado quando não é o embutido.
+    Ficam vazios quando o assistente reaproveita uma credencial existente.
     """
 
     auth_method: str = "manter"
     service_account_key_path: str = ""
     email: str = ""
     reuse_existing: bool = True
+    adc_json: str = ""
+    oauth_client_id: str = ""
+    oauth_client_secret: str = ""
 
 
 def _resumo_conta(account: AccountConfig) -> str:
@@ -383,7 +390,7 @@ def _resumo_conta(account: AccountConfig) -> str:
     if account.auth_method == AUTH_SERVICE_ACCOUNT:
         metodo = "Service Account"
     else:
-        metodo = "ADC (gcloud)"
+        metodo = "ADC (conta Google)"
     return f"{metodo} - {account.email or 'conta desconhecida'}"
 
 
@@ -424,31 +431,31 @@ def configurar_conta(anterior: Config | None = None) -> AuthForm:
             print("  ATENCAO: a autenticacao atual NAO esta funcionando.")
             print("  Escolha um metodo abaixo para reautenticar.")
 
-    print("\n  Metodo de autenticacao:")
-    print("    1) ADC via gcloud     - usa sua conta Google (abre ou copia uma URL)")
-    print("    2) Service Account    - chave em JSON, sem navegador")
-    if credenciais_validas:
-        print("    3) Manter a autenticacao atual (validada agora)")
-
     padrao = "3" if credenciais_validas else "1"
     while True:
+        print("\n  Metodo de autenticacao:")
+        print("    1) Login no navegador (conta Google)")
+        print("    2) Service Account    - chave em JSON, sem navegador")
+        if credenciais_validas:
+            print("    3) Manter a autenticacao atual (validada agora)")
+
         escolha = _perguntar("  Opcao", padrao, obrigatorio=False)
         if not escolha:
             escolha = padrao
         if escolha == "1":
             form.auth_method = AUTH_ADC
-            break
+            resultado = _configurar_adc(form, anterior)
+            if resultado is None:
+                print("\n  Escolha outro metodo ou tente de novo.")
+                continue
+            return resultado
         if escolha == "2":
             form.auth_method = AUTH_SERVICE_ACCOUNT
-            break
+            return _configurar_service_account(form)
         if escolha == "3" and credenciais_validas:
             form.auth_method = "manter"
             return form
         print("    Responda com 1, 2 ou 3.")
-
-    if form.auth_method == AUTH_SERVICE_ACCOUNT:
-        return _configurar_service_account(form)
-    return _configurar_adc(form)
 
 
 def _configurar_service_account(form: AuthForm) -> AuthForm:
@@ -489,31 +496,72 @@ def _configurar_service_account(form: AuthForm) -> AuthForm:
         return form
 
 
-def _configurar_adc(form: AuthForm) -> AuthForm:
-    """Fluxo ADC via gcloud (com escopos e suporte a WSL)."""
-    if not config_mod.gcloud_installed():
-        print("\n  A gcloud CLI nao esta instalada nesta maquina.")
-        print("  Instale: https://cloud.google.com/sdk/docs/install")
-        print("  Ou escolha a opcao 2 (Service Account) na proxima vez.")
-        _pular()
+def _obter_cliente_oauth(
+    form: AuthForm, anterior: Config | None
+) -> tuple[str, str, str]:
+    """Resolve o cliente OAuth do login e informa a origem.
 
-    print(f"\n  gcloud encontrada em: {config_mod.gcloud_path()}")
+    Precedência: cliente embutido (`builtin`), cliente salvo na configuração
+    ou já digitado nesta sessão (`config`) e, por fim, digitado agora (`usuario`).
+    """
+    if config_mod.OAUTH_CLIENT_ID and config_mod.OAUTH_CLIENT_SECRET:
+        return (
+            config_mod.OAUTH_CLIENT_ID,
+            config_mod.OAUTH_CLIENT_SECRET,
+            "builtin",
+        )
 
+    if (
+        anterior is not None
+        and anterior.account.oauth_client_id
+        and anterior.account.oauth_client_secret
+    ):
+        return (
+            anterior.account.oauth_client_id,
+            anterior.account.oauth_client_secret,
+            "config",
+        )
+
+    if form.oauth_client_id and form.oauth_client_secret:
+        return form.oauth_client_id, form.oauth_client_secret, "config"
+
+    print("\n  Cliente OAuth necessario para o login no navegador.")
+    print("  O login usa o OAuth do seu proprio projeto Google (gratuito).")
+    print(
+        "  Crie um cliente OAuth em console.cloud.google.com → APIs e Serviços "
+        "→ Credenciais → ID do cliente OAuth → tipo 'App para computador'."
+    )
+    print("  Copie abaixo o Client ID e o Client secret gerados.")
+    print(
+        '  Na autorizacao o Google pode exibir o aviso de app "não verificado": '
+        'clique em "Avancado" e continue para o AgeBackup.'
+    )
+    cid = _perguntar("  Client ID")
+    csec = _perguntar("  Client secret")
+    return cid, csec, "usuario"
+
+
+def _configurar_adc(form: AuthForm, anterior: Config | None = None) -> AuthForm | None:
+    """Login no navegador da conta Google (com suporte a WSL)."""
     if config_mod.adc_present():
         info = config_mod.adc_info()
         conta = info.get("email") or "conta desconhecida"
         print(f"  Credenciais ADC ja existem para: {conta}")
-        if _perguntar_bool("  Fazer login novamente?", False):
-            _autenticar()
-    else:
-        _autenticar()
+        if not _perguntar_bool("  Fazer login novamente?", False):
+            form.email = info.get("email", "")
+            return form
 
-    form.email = config_mod.adc_info().get("email", "")
+    texto = _autenticar(form, anterior)
+    if texto is None:
+        return None
+
+    form.adc_json = texto
+    form.email = config_mod.adc_info().get("email", "") or form.email
     return form
 
 
-def _autenticar() -> None:
-    """Executa o login ADC e reporta o resultado."""
+def _autenticar(form: AuthForm, anterior: Config | None = None) -> str | None:
+    """Executa o login no navegador e devolve o JSON authorized_user."""
     print(
         "\n  Escopos pedidos (leitura do Drive + cloud-platform + APIs de reconstrução):"
     )
@@ -523,25 +571,38 @@ def _autenticar() -> None:
     print(f"    {config_mod.CLOUD_PLATFORM_SCOPE}")
 
     if config_mod.in_wsl():
-        print("\n  WSL detectado: o navegador nao abre sozinho.")
-        print("  1) Copie a URL que aparecera abaixo e abra no navegador do Windows.")
-        print("  2) Autorize com sua conta Google.")
-        print("  3) Copie o codigo exibido e cole aqui no terminal.")
+        print(
+            "\n  WSL detectado: se o navegador nao abrir sozinho, copie o "
+            "endereco exibido abaixo para o navegador do Windows."
+        )
     else:
         print("\n  Vai abrir o navegador para voce autorizar o acesso.")
-        print("  Se aparecer aviso de app nao verificado:")
-        print('  escolha "Avancado" e depois "Acessar o AgeBackup (nao seguro)".')
+    print("  Se aparecer o aviso de app não verificado:")
+    print('  escolha "Avancado" e depois "Acessar o AgeBackup (nao seguro)".')
 
-    try:
-        config_mod.login([READONLY_SCOPE, *config_mod.SCOPES_RECONSTRUCAO])
-    except ConfigError as error:
-        print(f"\n  ERRO: {error}")
-        print("\n  Dica: se o navegador nao abre no seu ambiente, use a opcao 2")
-        print("  (Service Account), que nao depende de navegador.")
-        raise SystemExit(1) from error
+    primeira = True
+    while True:
+        cid, csec, origem = _obter_cliente_oauth(form, anterior if primeira else None)
+        primeira = False
 
-    info = config_mod.adc_info()
-    print(f"\n  Autenticado como: {info.get('email') or '(conta nao informada)'}")
+        try:
+            dados = config_mod.login_navegador(
+                [READONLY_SCOPE, *config_mod.SCOPES_RECONSTRUCAO], cid, csec
+            )
+        except ConfigError as error:
+            print(f"\n  ERRO: {error}")
+            print("\n  Dica: o metodo 2 (Service Account) nao depende de navegador.")
+            if origem != "builtin" and _perguntar_bool(
+                "  Digitar outro cliente OAuth e tentar de novo?", False
+            ):
+                continue
+            return None
+
+        if origem != "builtin":
+            form.oauth_client_id = cid
+            form.oauth_client_secret = csec
+        print("\n  Login no navegador concluido com sucesso.")
+        return json.dumps(dados)
 
 
 @dataclass
@@ -658,8 +719,17 @@ def wizard() -> int:
                 # que estivesse embutido na configuração.
                 config.account.service_account_json_criptografado = ""
             else:
-                # Reautenticou no ADC: usa o arquivo externo recém-gerado.
-                config.account.adc_json_criptografado = ""
+                if auth.adc_json:
+                    config.account.adc_json_criptografado = crypto_ftp.criptografar(
+                        auth.adc_json
+                    )
+                # Reuso nao pode apagar credencial valida: quando `auth.adc_json`
+                # esta vazio, preserva o `adc_json_criptografado` ja gravado.
+                if auth.oauth_client_id:
+                    # Armazena o cliente digitado; builtin e reuso nao alteram
+                    # o cliente OAuth gravado.
+                    config.account.oauth_client_id = auth.oauth_client_id
+                    config.account.oauth_client_secret = auth.oauth_client_secret
             if auth.email:
                 config.account.email = auth.email
         config.account.scopes = [READONLY_SCOPE]

@@ -8,12 +8,13 @@ import io
 import json
 import sys
 from pathlib import Path
+from typing import ClassVar
 from unittest import mock
 
 import pytest
 
 from agebackup import config as config_mod
-from agebackup import setup
+from agebackup import crypto_ftp, setup
 from agebackup.config import (
     AccountConfig,
     BackupConfig,
@@ -314,6 +315,11 @@ def _conta_anterior(**overrides) -> Config:
     return Config(account=AccountConfig(**dados))
 
 
+def _cliente_builtin(monkeypatch):
+    monkeypatch.setattr(config_mod, "OAUTH_CLIENT_ID", "cid-builtin")
+    monkeypatch.setattr(config_mod, "OAUTH_CLIENT_SECRET", "csec-builtin")
+
+
 def _configurar_conta(
     entradas, anterior, conexao=(True, "Conectado como u@e.com", "u@e.com")
 ):
@@ -326,7 +332,17 @@ def _configurar_conta(
         mock.patch.object(config_mod, "gcloud_path", lambda: "/usr/bin/gcloud"),
         mock.patch.object(config_mod, "adc_present", lambda: True),
         mock.patch.object(config_mod, "adc_info", lambda: {"email": "u@e.com"}),
-        mock.patch.object(config_mod, "login", lambda *a, **k: True),
+        mock.patch.object(
+            config_mod,
+            "login_navegador",
+            lambda *a, **k: {
+                "refresh_token": "r",
+                "client_id": "cid",
+                "client_secret": "csec",
+                "token_uri": "u",
+                "scopes": [],
+            },
+        ),
         mock.patch.object(config_mod, "in_wsl", lambda: True),
     ):
         form = setup.configurar_conta(anterior)
@@ -488,6 +504,19 @@ class TestWizardDesligaPerguntaDeReuso:
             mock.patch.object(config_mod, "gcloud_path", lambda: "/usr/bin/gcloud"),
             mock.patch.object(config_mod, "adc_present", lambda: True),
             mock.patch.object(config_mod, "adc_info", lambda: {"email": "u@e.com"}),
+            mock.patch.object(
+                config_mod,
+                "login_navegador",
+                lambda *a, **k: {
+                    "refresh_token": "r",
+                    "client_id": "cid",
+                    "client_secret": "csec",
+                    "token_uri": "u",
+                    "scopes": [],
+                },
+            ),
+            mock.patch.object(config_mod, "OAUTH_CLIENT_ID", "cid-builtin"),
+            mock.patch.object(config_mod, "OAUTH_CLIENT_SECRET", "csec-builtin"),
             mock.patch.object(config_mod, "status", lambda: _status_fake()),
         ):
             codigo = setup.wizard()
@@ -546,11 +575,281 @@ class TestWizardDesligaPerguntaDeReuso:
             mock.patch.object(config_mod, "gcloud_path", lambda: "/usr/bin/gcloud"),
             mock.patch.object(config_mod, "adc_present", lambda: True),
             mock.patch.object(config_mod, "adc_info", lambda: {"email": ""}),
+            mock.patch.object(
+                config_mod,
+                "login_navegador",
+                lambda *a, **k: {
+                    "refresh_token": "r",
+                    "client_id": "cid",
+                    "client_secret": "csec",
+                    "token_uri": "u",
+                    "scopes": [],
+                },
+            ),
+            mock.patch.object(config_mod, "OAUTH_CLIENT_ID", "cid-builtin"),
+            mock.patch.object(config_mod, "OAUTH_CLIENT_SECRET", "csec-builtin"),
             mock.patch.object(config_mod, "status", lambda: _status_fake()),
         ):
             setup.wizard()
 
         assert config_mod.load().account.email == "real@empresa.com"
+
+
+class TestLoginNavegador:
+    _DADOS_LOGIN: ClassVar[dict] = {
+        "refresh_token": "r",
+        "client_id": "cid",
+        "client_secret": "csec",
+        "token_uri": "u",
+        "scopes": [],
+    }
+
+    def _preparar_wizard(self, tmp_path, monkeypatch, entradas, salvar=True):
+        monkeypatch.setattr(
+            crypto_ftp, "_caminho_chave", lambda: tmp_path / "chave.key"
+        )
+        if salvar:
+            config_mod.save(
+                Config(
+                    account=AccountConfig(
+                        auth_method=config_mod.AUTH_ADC,
+                        email="u@e.com",
+                        ask_reuse=True,
+                        adc_json_criptografado="XPTO",
+                    ),
+                    backup=BackupConfig(destination=str(tmp_path)),
+                )
+            )
+
+        entrada, saida = _responder(entradas)
+        status = {**_status_fake(), "config_exists": salvar}
+        return entrada, saida, status
+
+    def test_login_no_navegador_preenche_adc_json(self, tmp_path, monkeypatch):
+        _cliente_builtin(monkeypatch)
+        entrada, saida = _responder(["1"])
+        with (
+            entrada,
+            mock.patch("sys.stdout", new=saida),
+            mock.patch.object(config_mod, "adc_present", lambda: False),
+            mock.patch.object(
+                config_mod, "login_navegador", lambda *a, **k: self._DADOS_LOGIN
+            ),
+        ):
+            form = setup.configurar_conta(None)
+
+        assert form.auth_method == config_mod.AUTH_ADC
+        assert "refresh_token" in form.adc_json
+        assert "Login no navegador (conta Google)" in saida.getvalue()
+
+    def test_falha_no_login_volta_ao_menu(self, tmp_path, monkeypatch):
+        _cliente_builtin(monkeypatch)
+        chave = tmp_path / "chave-sa.json"
+        chave.write_text(
+            '{"type": "service_account", "client_email": "x@y.iam"}',
+            encoding="utf-8",
+        )
+
+        def falhar(*a, **k):
+            raise ConfigError("Falha na conexão")
+
+        entrada, saida = _responder(["1", "2", str(chave)])
+        with (
+            entrada,
+            mock.patch("sys.stdout", new=saida),
+            mock.patch.object(config_mod, "adc_present", lambda: False),
+            mock.patch.object(config_mod, "login_navegador", falhar),
+        ):
+            form = setup.configurar_conta(None)
+
+        texto = saida.getvalue()
+        assert form.auth_method == config_mod.AUTH_SERVICE_ACCOUNT
+        assert "ERRO" in texto
+        assert "1) Login no navegador" in texto
+        assert "Escolha outro metodo" in texto
+
+    def test_adc_existente_reaproveitada_preserva_credencial_cifrada(
+        self, tmp_path, monkeypatch
+    ):
+        entrada, saida, status = self._preparar_wizard(
+            tmp_path,
+            monkeypatch,
+            ["s", "1", "n", "", "", "n", "", "n", "", "", "", "", "s"],
+        )
+        with (
+            entrada,
+            mock.patch("sys.stdout", new=saida),
+            mock.patch.object(
+                config_mod,
+                "verify_connection",
+                lambda *a, **k: (True, "Conectado como u@e.com", "u@e.com"),
+            ),
+            mock.patch.object(config_mod, "adc_present", lambda: True),
+            mock.patch.object(config_mod, "adc_info", lambda: {"email": "u@e.com"}),
+            mock.patch.object(config_mod, "status", lambda: status),
+            mock.patch.object(
+                config_mod, "login_navegador", return_value=self._DADOS_LOGIN
+            ) as mock_login,
+        ):
+            setup.wizard()
+
+        assert mock_login.call_count == 0
+        assert config_mod.load().account.adc_json_criptografado == "XPTO"
+
+    def test_relogin_substitui_credencial_cifrada(self, tmp_path, monkeypatch):
+        _cliente_builtin(monkeypatch)
+        entrada, saida, status = self._preparar_wizard(
+            tmp_path,
+            monkeypatch,
+            ["s", "1", "s", "", "", "n", "", "n", "", "", "", "", "s"],
+        )
+        with (
+            entrada,
+            mock.patch("sys.stdout", new=saida),
+            mock.patch.object(
+                config_mod,
+                "verify_connection",
+                lambda *a, **k: (True, "Conectado como u@e.com", "u@e.com"),
+            ),
+            mock.patch.object(config_mod, "adc_present", lambda: True),
+            mock.patch.object(config_mod, "adc_info", lambda: {"email": "u@e.com"}),
+            mock.patch.object(config_mod, "status", lambda: status),
+            mock.patch.object(
+                config_mod, "login_navegador", return_value=self._DADOS_LOGIN
+            ) as mock_login,
+        ):
+            setup.wizard()
+
+        assert mock_login.called
+        salvo = config_mod.load().account.adc_json_criptografado
+        assert salvo != "XPTO"
+        assert json.loads(crypto_ftp.descriptografar(salvo))["refresh_token"] == "r"
+
+    def test_menu_mostra_login_no_navegador(self, tmp_path, monkeypatch):
+        _cliente_builtin(monkeypatch)
+        entrada, saida = _responder(["1"])
+        with (
+            entrada,
+            mock.patch("sys.stdout", new=saida),
+            mock.patch.object(config_mod, "adc_present", lambda: False),
+            mock.patch.object(
+                config_mod, "login_navegador", lambda *a, **k: self._DADOS_LOGIN
+            ),
+        ):
+            setup.configurar_conta(None)
+
+        assert "nao esta instalada" not in saida.getvalue()
+
+    def test_cliente_oauth_solicitado_e_gravado_no_config(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(config_mod, "OAUTH_CLIENT_ID", "")
+        monkeypatch.setattr(config_mod, "OAUTH_CLIENT_SECRET", "")
+        capturado = {}
+
+        def fake_login(scopes, client_id, client_secret):
+            capturado["client_id"] = client_id
+            capturado["client_secret"] = client_secret
+            return self._DADOS_LOGIN
+
+        entrada, saida, status = self._preparar_wizard(
+            tmp_path,
+            monkeypatch,
+            [
+                "1",
+                "cid-usuario",
+                "csec-usuario",
+                "",
+                "",
+                "n",
+                "",
+                "n",
+                "",
+                "",
+                "",
+                "",
+                "s",
+            ],
+            salvar=False,
+        )
+        with (
+            entrada,
+            mock.patch("sys.stdout", new=saida),
+            mock.patch.object(
+                config_mod,
+                "verify_connection",
+                lambda *a, **k: (True, "Conectado como u@e.com", "u@e.com"),
+            ),
+            mock.patch.object(config_mod, "adc_present", lambda: False),
+            mock.patch.object(config_mod, "status", lambda: status),
+            mock.patch.object(config_mod, "login_navegador", fake_login),
+        ):
+            setup.wizard()
+
+        texto = saida.getvalue()
+        assert capturado == {
+            "client_id": "cid-usuario",
+            "client_secret": "csec-usuario",
+        }
+        assert "console.cloud.google.com" in texto
+        assert "App para computador" in texto
+        salvo = config_mod.load().account
+        assert salvo.oauth_client_id == "cid-usuario"
+        assert salvo.oauth_client_secret == "csec-usuario"
+
+    def test_cliente_salvo_nao_pergunta_novamente(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(config_mod, "OAUTH_CLIENT_ID", "")
+        monkeypatch.setattr(config_mod, "OAUTH_CLIENT_SECRET", "")
+        anterior = Config(
+            account=AccountConfig(
+                auth_method=config_mod.AUTH_ADC,
+                ask_reuse=False,
+                oauth_client_id="cid-salvo",
+                oauth_client_secret="csec-salvo",
+            )
+        )
+        config_mod.save(anterior)
+        capturado = {}
+
+        def fake_login(scopes, client_id, client_secret):
+            capturado["client_id"] = client_id
+            capturado["client_secret"] = client_secret
+            return self._DADOS_LOGIN
+
+        entrada, saida = _responder(["1"])
+        with (
+            entrada,
+            mock.patch("sys.stdout", new=saida),
+            mock.patch.object(
+                config_mod,
+                "verify_connection",
+                lambda *a, **k: (True, "Conectado como u@e.com", "u@e.com"),
+            ),
+            mock.patch.object(config_mod, "adc_present", lambda: False),
+            mock.patch.object(config_mod, "login_navegador", fake_login),
+        ):
+            setup.configurar_conta(config_mod.load())
+
+        assert "Client ID:" not in saida.getvalue()
+        assert capturado["client_id"] == "cid-salvo"
+        assert capturado["client_secret"] == "csec-salvo"
+
+    def test_cliente_errado_permite_tentar_outra_vez(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(config_mod, "OAUTH_CLIENT_ID", "")
+        monkeypatch.setattr(config_mod, "OAUTH_CLIENT_SECRET", "")
+        entrada, saida = _responder(["1", "cid", "csec", "s", "cid2", "csec2"])
+        with (
+            entrada,
+            mock.patch("sys.stdout", new=saida),
+            mock.patch.object(config_mod, "adc_present", lambda: False),
+            mock.patch.object(
+                config_mod,
+                "login_navegador",
+                side_effect=[ConfigError("invalid_client"), self._DADOS_LOGIN],
+            ),
+        ):
+            form = setup.configurar_conta(None)
+
+        assert "refresh_token" in form.adc_json
+        assert "Digitar outro cliente" in saida.getvalue()
 
 
 def _status_fake():
