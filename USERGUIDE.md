@@ -112,7 +112,7 @@ resultado recebe permissão `600`.
 Você precisa de:
 
 - Python 3.14 — já instalado neste projeto
-- **gcloud CLI** (opcional) — só para o método de autenticação ADC
+- **gcloud CLI** (opcional) — só para a alternativa manual do Passo 1
 
 Instalar o gcloud:
 
@@ -130,7 +130,9 @@ Verifique:
 gcloud --version
 ```
 
-> Você pode usar o AgeBackup **sem gcloud**, escolhendo o método **Service
+> Você pode usar o AgeBackup **sem gcloud**: a opção **Login no navegador**
+> abre o navegador para autorizar a conta Google e guarda a credencial cifrada
+> no `agebackup.json`. Para servidores sem navegador, escolha **Service
 > Account** no assistente (não abre navegador).
 
 > **Sem Python?** Existem executáveis autônomos (`agebackup-gui`,
@@ -148,12 +150,25 @@ Você tem dois métodos:
 
 | Método | Navegador? | Quando usar |
 | --- | --- | --- |
-| **ADC via gcloud** | Sim (ou copiar URL no WSL) | Conta Google pessoal |
+| **Login no navegador** | Sim (abre o navegador para autorizar; no WSL copie a URL exibida) | Conta Google pessoal |
 | **Service Account** | **Não** | Servidor, WSL sem navegador, automação |
 
-**No dia a dia**, deixe o próprio `agebackup-setup` cuidar disso (ele roda o
-`application-default login` e já pede os escopos certos). Se preferir fazer
-antes na mão:
+**No dia a dia**, escolha a opção `1` no próprio `agebackup-setup`: ele faz o
+login OAuth no navegador sem depender do gcloud, pede os escopos certos e guarda
+a credencial cifrada no `agebackup.json`. Na primeira execução, se o binário não
+trouxer um cliente OAuth embutido, o assistente pede o `client_id` e o
+`client_secret` de um cliente OAuth do tipo **"App para computador"**, criado em
+[console.cloud.google.com](https://console.cloud.google.com/) (APIs e Serviços →
+Credenciais → ID do cliente OAuth), e grava ambos no `agebackup.json` para não
+perguntar de novo. O secret de um cliente de app instalado é público segundo o
+Google.
+
+> **No WSL**, o assistente imprime a URL do login: copie-a para o navegador do
+> Windows e autorize por lá.
+
+### Alternativa manual com gcloud
+
+Se preferir gerar o ADC antes na mão com o gcloud:
 
 ```sh
 gcloud auth application-default login \
@@ -169,9 +184,6 @@ de APIs nativas são necessários para reconstruir Slides, Docs e Sheets.
 
 Se aparecer aviso de app não verificado, escolha **Avançado** → **Acessar o
 agebackup (não seguro)**.
-
-> **No WSL**, o navegador não abre sozinho. O agebackup usa `--no-launch-browser`:
-> copie a URL, autorize no navegador do Windows, e cole o código de volta.
 
 ---
 
@@ -201,7 +213,7 @@ Respostas sugeridas para começar:
 | Pergunta | Sugestão |
 | --- | --- |
 | Usar a configuração existente? | `s` (ou `n` para começar do zero) |
-| Método de autenticação | `1` (ADC) ou `2` (Service Account) |
+| Método de autenticação | `1` (login no navegador) ou `2` (Service Account) |
 | Destino local | `~/agebackup` ou outra pasta |
 | ID da pasta no Drive | deixe em branco para o Drive inteiro |
 | Incluir shared drives? | `n` por enquanto |
@@ -1431,9 +1443,10 @@ servidor X (ex.: VcXsrv) e configurar `export DISPLAY=:0`.
 
 ### "gcloud CLI não encontrado"
 
-O gcloud não está instalado. Instale-o (veja o
-[Passo 0](#passo-0--pré-requisitos)) **ou** use o método Service Account, que
-não precisa dele: rode `uv run agebackup-setup` e escolha a opção `2`.
+O gcloud não é necessário para o login no navegador (opção `1`). Se quiser usar
+a alternativa manual com gcloud, instale-o (veja o
+[Passo 0](#passo-0--pré-requisitos)); para servidores sem navegador, use o
+método Service Account: rode `uv run agebackup-setup` e escolha a opção `2`.
 
 ### "cloud-platform scope is required but not requested"
 
@@ -1447,18 +1460,19 @@ gcloud auth application-default login \
 
 ### O navegador não abre (WSL, servidor, SSH)
 
-O agebackup detecta o WSL e usa `--no-launch-browser`, imprimindo uma URL para você
-copiar. Se nem isso funcionar, use o **Service Account** (opção `2`), que não
-precisa de navegador.
+No WSL, o assistente imprime a URL do login: copie-a para o navegador do Windows
+e autorize por lá. Em servidor ou SSH sem navegador, use o **Service Account**
+(opção `2`), que não precisa de navegador.
 
 ### "Credenciais ausentes"
+
+Rode `uv run agebackup-setup` e escolha `1` (login no navegador, sem gcloud)
+ou `2` (Service Account, sem navegador). Se usar a alternativa manual com gcloud:
 
 ```sh
 gcloud auth application-default login
 uv run agebackup-setup
 ```
-
-Ou, sem gcloud, escolha o método Service Account no assistente.
 
 ### App "não verificado" no navegador
 

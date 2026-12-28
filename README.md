@@ -56,15 +56,17 @@ automaticamente e os logs giram a cada execução com retenção configurável.
   último snapshot) e `diferencial` (desde o último full); arquivos inalterados
   viram hardlinks, então só o que mudou ocupa espaço. A retenção é por tipo e
   cada snapshot é um ponto no tempo — nada é apagado durante a cópia.
-- **Dois modos de autenticação** — Application Default Credentials (conta
-  pessoal/gestor) ou Service Account (compartilhando a pasta por e-mail).
+- **Dois modos de autenticação** — login OAuth no navegador (ADC, conta
+  pessoal/gestor, sem gcloud) ou Service Account (compartilhando a pasta por
+  e-mail).
 
 ## Requisitos
 
 - Python 3.14+ (gerenciado pelo [uv](https://docs.astral.sh/uv/))
 - Uma conta Google com a **Google Drive API** habilitada
-- Credenciais: OAuth (ADC) **ou** chave de Service Account (JSON). Pela GUI,
-  ambas podem ser importadas e ficam **cifradas no `agebackup.json`**.
+- Credenciais: **login no navegador** (sem gcloud) **ou** chave de Service
+  Account (JSON). Pela GUI, ambas podem ser importadas e ficam **cifradas no
+  `agebackup.json`**.
 
 ## Instalação
 
@@ -82,10 +84,16 @@ Cada release inclui os seis executáveis para **Linux x86_64** e **Windows x64**
 um pacote `.tar.gz` (Linux) ou `.zip` (Windows) com a documentação e os arquivos
 `SHA256SUMS`/`.sha256` de cada. No Windows, os `.exe` sem assinatura disparam o
 SmartScreen; confirmar "Executar assim mesmo" após o primeiro download.
-O `agebackup-setup` no Windows não encontra o ADC do gcloud nativo (o gcloud
-Windows grava em `%APPDATA%`, e o AgeBackup procura em `~/.config/gcloud/`);
-use **service account** (chave JSON) ou **ADC já cifrado** no `agebackup.json` —
-os dois já funcionam.
+O `agebackup-setup` faz o login no navegador em qualquer sistema (Windows,
+Linux, WSL) sem precisar do gcloud: a opção `1` abre o navegador para autorizar
+a conta Google e guarda a credencial cifrada no `agebackup.json`. Na primeira
+execução, se o binário não trouxer um cliente OAuth embutido, o assistente pede
+o `client_id` e o `client_secret` de um cliente OAuth do tipo **"App para
+computador"**, criado em [console.cloud.google.com](https://console.cloud.google.com/)
+(APIs e Serviços → Credenciais → ID do cliente OAuth), e grava ambos no
+`agebackup.json` para não perguntar de novo — o secret de um app instalado é
+público segundo o Google. Para servidores sem navegador, use **Service Account**
+(chave JSON, opção `2`).
 
 No Windows, baixe o `.zip`, extraia e execute `agebackup-setup.exe` uma vez por
 conta; para backups periódicos, agende o `agebackup-rotina.exe` no **Agendador
@@ -107,6 +115,10 @@ uv run agebackup-backup             # executa o backup
 uv run agebackup-compactar          # arquiva o backup em um .tar.gz
 uv run agebackup-rotina             # copia o backup para o segundo destino
 ```
+
+A opção `1` do `agebackup-setup` abre o navegador para autorizar a conta Google
+(sem gcloud) e salva a credencial cifrada no `agebackup.json`; a opção `2` usa
+Service Account, sem navegador, indicada para servidores.
 
 Parâmetros úteis de `agebackup-backup`:
 
