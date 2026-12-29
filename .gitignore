@@ -44,7 +44,7 @@ token.json
 session-*.md
 
 # Artefatos locais de diagrama (a versão publicada fica em docs/arquitetura.*)
-ARQUITETURA.mmd
+ARQUITETURA.md
 architecture-diagram.html
 diagrams/
 docs/mermaid-diagram-*.mmd
