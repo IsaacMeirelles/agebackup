@@ -113,6 +113,13 @@ class TestPerguntar:
         with mock.patch("builtins.input", side_effect=EOFError):
             assert setup._perguntar("Campo", obrigatorio=False) == ""
 
+    def test_eof_com_propagacao_levanta_eof(self):
+        with (
+            mock.patch("builtins.input", side_effect=EOFError),
+            pytest.raises(EOFError),
+        ):
+            setup._perguntar("Campo", "padrao", propagar_eof=True)
+
 
 class TestConfigurarBackup:
     def test_id_em_branco_significa_drive_inteiro(self):
@@ -178,6 +185,13 @@ class TestPerguntarBool:
     def test_eof_devolve_padrao(self):
         with mock.patch("builtins.input", side_effect=EOFError):
             assert setup._perguntar_bool("Campo", True) is True
+
+    def test_eof_com_propagacao_levanta_eof(self):
+        with (
+            mock.patch("builtins.input", side_effect=EOFError),
+            pytest.raises(EOFError),
+        ):
+            setup._perguntar_bool("Campo", True, propagar_eof=True)
 
 
 class TestConfigurarBackupReaproveitaExistente:
@@ -595,6 +609,33 @@ class TestWizardDesligaPerguntaDeReuso:
         assert config_mod.load().account.email == "real@empresa.com"
 
 
+class TestWizardCancelaEmEOF:
+    """EOF (Ctrl+D ou stdin esgotado) deve cancelar limpo, sem salvar nada."""
+
+    def test_eof_no_primeiro_pergunta_cancela_sem_gravar(self):
+        saida = io.StringIO()
+        with (
+            mock.patch("builtins.input", side_effect=EOFError),
+            mock.patch("sys.stdout", new=saida),
+            mock.patch.object(
+                config_mod,
+                "verify_connection",
+                lambda *a, **k: (True, "Conectado como u@e.com", "u@e.com"),
+            ),
+            mock.patch.object(config_mod, "gcloud_installed", lambda: True),
+            mock.patch.object(config_mod, "gcloud_path", lambda: "/usr/bin/gcloud"),
+            mock.patch.object(config_mod, "adc_present", lambda: True),
+            mock.patch.object(config_mod, "adc_info", lambda: {"email": "u@e.com"}),
+            mock.patch.object(config_mod, "status", lambda: _status_fake()),
+            pytest.raises(SystemExit) as erro,
+        ):
+            setup.wizard()
+
+        assert erro.value.code == 0
+        assert "Configuração cancelada" in saida.getvalue()
+        assert config_mod.load() is None
+
+
 class TestLoginNavegador:
     _DADOS_LOGIN: ClassVar[dict] = {
         "refresh_token": "r",
@@ -667,6 +708,37 @@ class TestLoginNavegador:
         assert "ERRO" in texto
         assert "1) Login no navegador" in texto
         assert "Escolha outro metodo" in texto
+
+    def test_sem_reuso_e_sem_relogin_preserva_credencial_cifrada(
+        self, tmp_path, monkeypatch
+    ):
+        """Rejeitar o reuso nao pode apagar a credencial cifrada gravada."""
+        entrada, saida, status = self._preparar_wizard(
+            tmp_path,
+            monkeypatch,
+            ["n", "1", "n", "", "", "n", "", "n", "", "", "", "", "n"],
+        )
+        with (
+            entrada,
+            mock.patch("sys.stdout", new=saida),
+            mock.patch.object(
+                config_mod,
+                "verify_connection",
+                lambda *a, **k: (True, "Conectado como u@e.com", "u@e.com"),
+            ),
+            mock.patch.object(config_mod, "adc_present", lambda: True),
+            mock.patch.object(config_mod, "adc_info", lambda: {"email": "u@e.com"}),
+            mock.patch.object(config_mod, "status", lambda: status),
+            mock.patch.object(
+                config_mod, "login_navegador", return_value=self._DADOS_LOGIN
+            ) as mock_login,
+        ):
+            setup.wizard()
+
+        assert mock_login.call_count == 0
+        salvo = config_mod.load().account
+        assert salvo.auth_method == config_mod.AUTH_ADC
+        assert salvo.adc_json_criptografado == "XPTO"
 
     def test_adc_existente_reaproveitada_preserva_credencial_cifrada(
         self, tmp_path, monkeypatch
@@ -987,3 +1059,19 @@ class TestLogSetupExe:
 
         capsys.readouterr()
         assert not (tmp_path / "agebackup-setup.log").exists()
+
+
+class TestMainBuffering:
+    def test_main_deixa_stdout_linha_por_linha(self, tmp_path, monkeypatch, capsys):
+        """Saida sob pipe nao pode ficar presa no buffer: a URL do login no
+        navegador precisa aparecer em tempo real."""
+        monkeypatch.delattr(sys, "frozen", raising=False)
+        monkeypatch.setattr(sys, "executable", str(tmp_path / "agebackup-setup"))
+        monkeypatch.setattr(sys, "argv", ["agebackup-setup", "--help"])
+        stdout = mock.MagicMock()
+        monkeypatch.setattr(sys, "stdout", stdout)
+
+        assert setup.main(["--help"]) == 0
+
+        capsys.readouterr()
+        stdout.reconfigure.assert_called_once_with(line_buffering=True)

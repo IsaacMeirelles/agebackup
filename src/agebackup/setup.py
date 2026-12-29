@@ -237,19 +237,29 @@ def _titulo(texto: str) -> None:
     print(f"\n{SEPARADOR}\n  {texto}\n{SEPARADOR}")
 
 
-def _perguntar(pergunta: str, padrao: str = "", obrigatorio: bool = True) -> str:
+def _perguntar(
+    pergunta: str,
+    padrao: str = "",
+    obrigatorio: bool = True,
+    propagar_eof: bool = False,
+) -> str:
     """Pede um valor ao usuário.
 
     Com `obrigatorio=False`, uma resposta em branco é aceita e devolvida como
     string vazia. Isso existe para perguntas em que "em branco" é uma resposta
     legítima — por exemplo, deixar o ID da pasta vazio para copiar o Drive
     inteiro.
+
+    Com `propagar_eof=True`, o EOF (Ctrl+D) é devolvido como `EOFError` em vez
+    de cair no padrão.
     """
     sufixo = f" [{padrao}]" if padrao else ""
     while True:
         try:
             resposta = input(f"  {pergunta}{sufixo}: ").strip()
         except EOFError:
+            if propagar_eof:
+                raise
             return padrao
         if resposta:
             return resposta
@@ -260,12 +270,15 @@ def _perguntar(pergunta: str, padrao: str = "", obrigatorio: bool = True) -> str
         print("    Preencha este campo ou digite Ctrl+C para cancelar.")
 
 
-def _perguntar_bool(pergunta: str, padrao: bool) -> bool:
+def _perguntar_bool(pergunta: str, padrao: bool, propagar_eof: bool = False) -> bool:
+    """Pede um sim/não; `propagar_eof=True` devolve o `EOFError` em vez do padrão."""
     sufixo = " [S/n]" if padrao else " [n/S]"
     while True:
         try:
             resposta = input(f"  {pergunta}{sufixo}: ").strip().lower()
         except EOFError:
+            if propagar_eof:
+                raise
             return padrao
         if not resposta:
             return padrao
@@ -439,7 +452,7 @@ def configurar_conta(anterior: Config | None = None) -> AuthForm:
         if credenciais_validas:
             print("    3) Manter a autenticacao atual (validada agora)")
 
-        escolha = _perguntar("  Opcao", padrao, obrigatorio=False)
+        escolha = _perguntar("  Opcao", padrao, obrigatorio=False, propagar_eof=True)
         if not escolha:
             escolha = padrao
         if escolha == "1":
@@ -465,7 +478,9 @@ def _configurar_service_account(form: AuthForm) -> AuthForm:
     print("  com o e-mail da conta de servico (client_email) como Leitor.")
 
     while True:
-        caminho = _perguntar("  Caminho do JSON", "", obrigatorio=False)
+        caminho = _perguntar(
+            "  Caminho do JSON", "", obrigatorio=False, propagar_eof=True
+        )
         if not caminho:
             print("    Informe um caminho ou digite Ctrl+C para cancelar.")
             continue
@@ -536,8 +551,8 @@ def _obter_cliente_oauth(
         '  Na autorizacao o Google pode exibir o aviso de app "não verificado": '
         'clique em "Avancado" e continue para o AgeBackup.'
     )
-    cid = _perguntar("  Client ID")
-    csec = _perguntar("  Client secret")
+    cid = _perguntar("  Client ID", propagar_eof=True)
+    csec = _perguntar("  Client secret", propagar_eof=True)
     return cid, csec, "usuario"
 
 
@@ -547,7 +562,7 @@ def _configurar_adc(form: AuthForm, anterior: Config | None = None) -> AuthForm 
         info = config_mod.adc_info()
         conta = info.get("email") or "conta desconhecida"
         print(f"  Credenciais ADC ja existem para: {conta}")
-        if not _perguntar_bool("  Fazer login novamente?", False):
+        if not _perguntar_bool("  Fazer login novamente?", False, propagar_eof=True):
             form.email = info.get("email", "")
             return form
 
@@ -593,7 +608,9 @@ def _autenticar(form: AuthForm, anterior: Config | None = None) -> str | None:
             print(f"\n  ERRO: {error}")
             print("\n  Dica: o metodo 2 (Service Account) nao depende de navegador.")
             if origem != "builtin" and _perguntar_bool(
-                "  Digitar outro cliente OAuth e tentar de novo?", False
+                "  Digitar outro cliente OAuth e tentar de novo?",
+                False,
+                propagar_eof=True,
             ):
                 continue
             return None
@@ -722,6 +739,13 @@ def wizard() -> int:
                 if auth.adc_json:
                     config.account.adc_json_criptografado = crypto_ftp.criptografar(
                         auth.adc_json
+                    )
+                elif not config.account.adc_json_criptografado and anterior is not None:
+                    # Reutilizar a conta (sem relogin) nao pode apagar a
+                    # credencial salva: o reuso ignora a config anterior,
+                    # mas a credencial ADC gravada continua valendo.
+                    config.account.adc_json_criptografado = (
+                        anterior.account.adc_json_criptografado
                     )
                 # Reuso nao pode apagar credencial valida: quando `auth.adc_json`
                 # esta vazio, preserva o `adc_json_criptografado` ja gravado.
@@ -864,6 +888,11 @@ def main(argv: list[str] | None = None) -> int:
     No executável, toda a execução também é registrada em
     ``agebackup-setup.log`` junto ao ``agebackup-setup.exe``.
     """
+    # Sob pipe (ou no exe, sem tty) o stdout ficaria em buffer bloco a bloco:
+    # a URL do login no navegador só apareceria quando o buffer enchesse.
+    # Linha a linha garante que o endereço aparece em tempo real.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)
     with _log_execucao() as log:
         try:
             return _main(argv)
